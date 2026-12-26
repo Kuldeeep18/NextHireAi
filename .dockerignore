@@ -1,0 +1,17 @@
+# Version control and editor files
+.git
+.gitignore
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets and local data must not end up in the image
+.env
+*.db
+*.backup*
+uploads/
+flask_session/

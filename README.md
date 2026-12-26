@@ -114,6 +114,28 @@ python app.py
 http://localhost:5000
 ```
 
+## Run with Docker
+
+Works the same on Windows, macOS and Linux. You need Docker with Docker Compose 2.24 or newer.
+
+```bash
+docker compose up --build
+```
+
+Then open `http://localhost:5000`. The database is created and seeded on startup, and the app reloads when you change the code.
+
+- Default settings come from `.env.example`. To use your own API keys, copy it to `.env` and edit the values. Run `docker compose up` again to apply them.
+- If port 5000 is already in use (on macOS, AirPlay Receiver often uses it), choose another one with `APP_PORT=5001` in a `.env` file.
+- Rebuild with `docker compose up --build` after changing `requirements.txt`.
+- Stop the app with `Ctrl+C`, then remove the container with `docker compose down`.
+
+To build and run the image without Compose:
+
+```bash
+docker build -t nexthire-ai .
+docker run --rm -p 127.0.0.1:5000:5000 --env-file .env.example nexthire-ai
+```
+
 ## Environment Variables
 
 Set these in `.env`.
