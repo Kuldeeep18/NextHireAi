@@ -1,0 +1,14 @@
+services:
+  web:
+    build: .
+    # Reachable from this computer only, because Flask runs in debug mode
+    ports:
+      - "127.0.0.1:${APP_PORT:-5000}:5000"
+    # Defaults come from .env.example. Values in your own .env override them.
+    env_file:
+      - .env.example
+      - path: .env
+        required: false
+    # Mount the project so Flask reloads when the code changes
+    volumes:
+      - .:/app
