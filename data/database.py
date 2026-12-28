@@ -155,6 +155,18 @@ def init_db():
         )
     ''')
 
+    # Live interview sessions table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS interview_sessions (
+            session_id VARCHAR(32) PRIMARY KEY NOT NULL,
+            user_id INTEGER NOT NULL,
+            state TEXT NOT NULL,  -- JSON object
+            version INTEGER NOT NULL DEFAULT 1,  -- goes up with every answer and at the end
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+        )
+    ''')
+
     
     # Create indexes for better performance
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)')
@@ -163,6 +175,8 @@ def init_db():
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_skills_taxonomy_name ON skills_taxonomy(skill_name)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_job_role_skills_role_id ON job_role_skills(job_role_id)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_cv_analysis_results_cv_id ON cv_analysis_results(cv_upload_id)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_interview_sessions_user_id ON interview_sessions(user_id)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_interview_sessions_updated_at ON interview_sessions(updated_at)')
     
     conn.commit()
     

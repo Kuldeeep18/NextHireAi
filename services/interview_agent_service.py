@@ -3,27 +3,47 @@ AI Interview Agent Service
 Provides live interview session orchestration with dynamic follow-ups and scoring.
 """
 
+import json
 import uuid
+from contextlib import closing, contextmanager
 from datetime import datetime
 import requests
+from data.database import get_db_connection
 from services.openrouter_cv_service import OpenRouterCVService
+
+# A session nobody touches is kept as long as a login (PERMANENT_SESSION_LIFETIME in app.py).
+SESSION_MAX_AGE = '-24 hours'
+MAX_SESSIONS_PER_USER = 20
+MAX_INTERACTIONS = 50
+
+# Longer fields and job descriptions are cut, longer answers and messages are refused.
+MAX_FIELD_LENGTH = 200
+MAX_JOB_DESCRIPTION_LENGTH = 2500
+MAX_MESSAGE_LENGTH = 20000
+
+# The fields the service works with. A stored state without them counts as damaged.
+STATE_TYPES = {
+    'role': str, 'level': str, 'max_questions': int, 'questions': list, 'current_index': int,
+    'current_question': str, 'turns': list, 'interactions': list
+}
 
 
 class InterviewAgentService:
     """Live interview orchestration service."""
 
-    _sessions = {}
-
     def __init__(self, deepgram_api_key=''):
         self.ai = OpenRouterCVService()
         self.deepgram_api_key = (deepgram_api_key or '').strip()
 
-    def start_session(self, role, level='Mid-Level', job_description='', candidate_name='Candidate', max_questions=6):
+    def start_session(self, user_id, role, level='Mid-Level', job_description='', candidate_name='Candidate', max_questions=6):
         """Start a new interview session and return first question."""
-        role = (role or '').strip()
+        role = (role or '').strip()[:MAX_FIELD_LENGTH]
         if not role:
             return {'success': False, 'error': 'Role is required'}
 
+        level = level[:MAX_FIELD_LENGTH]
+        candidate_name = candidate_name[:MAX_FIELD_LENGTH]
+        job_description = job_description[:MAX_JOB_DESCRIPTION_LENGTH]
         max_questions = max(3, min(10, int(max_questions or 6)))
 
         plan = self._generate_question_plan(role, level, job_description, max_questions)
@@ -44,10 +64,11 @@ class InterviewAgentService:
             'current_index': 0,
             'current_question': plan['questions'][0] if plan['questions'] else 'Tell me about yourself.',
             'turns': [],
+            'interactions': [],
             'completed': False
         }
 
-        self._sessions[session_id] = session_data
+        self._create_session(session_id, user_id, session_data)
 
         return {
             'success': True,
@@ -57,15 +78,17 @@ class InterviewAgentService:
             'remaining_questions': len(plan['questions'])
         }
 
-    def submit_answer(self, session_id, answer):
+    def submit_answer(self, session_id, user_id, answer):
         """Evaluate answer, ask dynamic follow-up, and continue interview."""
         answer = (answer or '').strip()
         if not answer:
             return {'success': False, 'error': 'Answer is required'}
+        if len(answer) > MAX_MESSAGE_LENGTH:
+            return {'success': False, 'error': f'Answer is too long (limit: {MAX_MESSAGE_LENGTH} characters)'}
 
-        session_data = self._sessions.get(session_id)
+        session_data, version = self._load_session(session_id, user_id)
         if not session_data:
-            return {'success': False, 'error': 'Session not found'}
+            return self._session_not_found()
 
         if session_data.get('completed'):
             return {'success': False, 'error': 'Session is already completed'}
@@ -85,6 +108,27 @@ class InterviewAgentService:
             'evaluation': evaluation,
             'timestamp': datetime.utcnow().isoformat()
         }
+
+        # The evaluation can take minutes. If the interview has moved on since then, the answer
+        # belongs to a question that is no longer open.
+        with self._write_transaction() as conn:
+            session_data, latest_version = self._read_session(conn, session_id, user_id)
+            if not session_data:
+                return self._session_not_found()
+            if latest_version != version:
+                return {
+                    'success': False,
+                    'status': 409,
+                    'error': 'The interview has already moved on, so this answer was not saved.',
+                    'current_question': session_data.get('current_question')
+                }
+            result = self._add_turn(session_data, turn)
+            self._write_session(conn, session_id, user_id, session_data, version + 1)
+        return result
+
+    def _add_turn(self, session_data, turn):
+        """Record the answer and move on to a follow-up, the next question or the end."""
+        evaluation = turn['evaluation']
         session_data['turns'].append(turn)
 
         # Dynamic follow-up once per core question, if suggested.
@@ -127,13 +171,15 @@ class InterviewAgentService:
             'is_complete': False
         }
 
-    def finish_session(self, session_id):
+    def finish_session(self, session_id, user_id):
         """Finalize interview and generate report."""
-        session_data = self._sessions.get(session_id)
-        if not session_data:
-            return {'success': False, 'error': 'Session not found'}
+        with self._write_transaction() as conn:
+            session_data, version = self._read_session(conn, session_id, user_id)
+            if not session_data:
+                return self._session_not_found()
+            session_data['completed'] = True
+            self._write_session(conn, session_id, user_id, session_data, version + 1)
 
-        session_data['completed'] = True
         report = self._generate_report(session_data)
 
         return {
@@ -143,15 +189,17 @@ class InterviewAgentService:
             'turns': session_data['turns']
         }
 
-    def interact(self, session_id, message):
+    def interact(self, session_id, user_id, message):
         """Respond conversationally as the interviewer during live session."""
         message = (message or '').strip()
         if not message:
             return {'success': False, 'error': 'Message is required'}
+        if len(message) > MAX_MESSAGE_LENGTH:
+            return {'success': False, 'error': f'Message is too long (limit: {MAX_MESSAGE_LENGTH} characters)'}
 
-        session_data = self._sessions.get(session_id)
+        session_data, _ = self._load_session(session_id, user_id)
         if not session_data:
-            return {'success': False, 'error': 'Session not found'}
+            return self._session_not_found()
 
         transcript = self._build_transcript(session_data)
         current_question = session_data.get('current_question') or ''
@@ -184,7 +232,6 @@ Return ONLY valid JSON with this exact structure:
 }}
 """
 
-        ai_error = None
         try:
             raw = self.ai._call_openrouter(prompt, max_tokens=500)
             parsed = self.ai._parse_json_response(raw)
@@ -193,7 +240,7 @@ Return ONLY valid JSON with this exact structure:
                 intent = str(parsed.get('intent', 'other')).strip() or 'other'
                 should_continue = bool(parsed.get('should_continue_current_question', True))
                 if reply:
-                    session_data.setdefault('interactions', []).append({
+                    self._log_interaction(session_id, user_id, {
                         'candidate_message': message,
                         'interviewer_reply': reply,
                         'intent': intent,
@@ -212,7 +259,7 @@ Return ONLY valid JSON with this exact structure:
             if text_reply:
                 text_reply = text_reply.replace('```json', '').replace('```', '').strip()
                 if text_reply:
-                    session_data.setdefault('interactions', []).append({
+                    self._log_interaction(session_id, user_id, {
                         'candidate_message': message,
                         'interviewer_reply': text_reply,
                         'intent': 'other',
@@ -225,16 +272,16 @@ Return ONLY valid JSON with this exact structure:
                         'should_continue_current_question': True,
                         'current_question': current_question
                     }
-        except Exception as e:
-            ai_error = str(e)
+        except Exception:
+            # The error text is not stored, it can contain the request URL with an API key.
+            pass
 
         fallback = self._build_interaction_fallback(session_data, message, current_question)
         fallback_reply = fallback['reply']
-        session_data.setdefault('interactions', []).append({
+        self._log_interaction(session_id, user_id, {
             'candidate_message': message,
             'interviewer_reply': fallback_reply,
             'intent': fallback['intent'],
-            'ai_error': ai_error,
             'timestamp': datetime.utcnow().isoformat()
         })
         return {
@@ -270,13 +317,85 @@ Return ONLY valid JSON with this exact structure:
         except Exception as e:
             return {'success': False, 'error': f'Deepgram transcription failed: {str(e)}'}
 
+    def _session_not_found(self):
+        """Same answer for an unknown, an expired and somebody else's session."""
+        return {'success': False, 'status': 404, 'error': 'Session not found'}
+
+    @contextmanager
+    def _write_transaction(self):
+        """Hold the write lock while a session is read, changed and written back.
+
+        Everybody else who writes to the database waits meanwhile, so never call a provider in here.
+        """
+        with closing(get_db_connection()) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            yield conn
+
+    def _create_session(self, session_id, user_id, session_data):
+        """Store a new session and remove the ones that are too old or too many."""
+        with self._write_transaction() as conn:
+            conn.execute("DELETE FROM interview_sessions WHERE updated_at < datetime('now', ?)", (SESSION_MAX_AGE,))
+            conn.execute('''
+                DELETE FROM interview_sessions WHERE session_id IN (
+                    SELECT session_id FROM interview_sessions WHERE user_id = ?
+                    ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?
+                )
+            ''', (user_id, MAX_SESSIONS_PER_USER - 1))
+            conn.execute('''
+                INSERT INTO interview_sessions (session_id, user_id, state)
+                VALUES (?, ?, ?)
+            ''', (session_id, user_id, json.dumps(session_data)))
+
+    def _load_session(self, session_id, user_id):
+        """Read a session without locking it."""
+        with closing(get_db_connection()) as conn:
+            return self._read_session(conn, session_id, user_id)
+
+    def _read_session(self, conn, session_id, user_id):
+        """Return the state and version, or (None, None) if this user has no such session."""
+        # Anything but plain ASCII text cannot be an id, and SQLite does not accept all of it.
+        if not isinstance(session_id, str) or not session_id.isascii():
+            return None, None
+
+        row = conn.execute('''
+            SELECT state, version FROM interview_sessions
+            WHERE session_id = ? AND user_id = ? AND updated_at >= datetime('now', ?)
+        ''', (session_id, user_id, SESSION_MAX_AGE)).fetchone()
+        if not row:
+            return None, None
+
+        try:
+            session_data = json.loads(row['state'])
+        except ValueError:
+            return None, None
+        if not isinstance(session_data, dict) or not all(
+            isinstance(session_data.get(key), expected) for key, expected in STATE_TYPES.items()
+        ):
+            return None, None
+        return session_data, row['version']
+
+    def _write_session(self, conn, session_id, user_id, session_data, version):
+        conn.execute('''
+            UPDATE interview_sessions
+            SET state = ?, version = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE session_id = ? AND user_id = ?
+        ''', (json.dumps(session_data), version, session_id, user_id))
+
+    def _log_interaction(self, session_id, user_id, interaction):
+        """Add a chat message. The version stays, so it does not get in the way of an answer."""
+        with self._write_transaction() as conn:
+            session_data, version = self._read_session(conn, session_id, user_id)
+            if session_data:
+                session_data['interactions'] = (session_data['interactions'] + [interaction])[-MAX_INTERACTIONS:]
+                self._write_session(conn, session_id, user_id, session_data, version)
+
     def _generate_question_plan(self, role, level, job_description, max_questions):
         prompt = f"""You are an expert interviewer.
 Generate a focused interview plan.
 
 Role: {role}
 Level: {level}
-Job Description: {job_description[:2500]}
+Job Description: {job_description}
 Question Count: {max_questions}
 
 Return ONLY valid JSON with this exact structure:

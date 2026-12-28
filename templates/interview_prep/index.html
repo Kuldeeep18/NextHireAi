@@ -1451,7 +1451,12 @@ async function submitAnswer(){
             body: JSON.stringify({session_id: liveSessionId, answer})
         });
         const result = await res.json();
-        if(!result.success){ showAlert(result.error || 'Failed to process answer.', 'danger'); return; }
+        if(!result.success){
+            // The interview went on without this answer, so show the question it is at now.
+            if(result.current_question) setCurrentQuestion(result.current_question, false);
+            showAlert(result.error || 'Failed to process answer.', 'danger');
+            return;
+        }
 
         renderEvaluation(result.evaluation || null);
         appendTranscript(question, answer, result.evaluation ? result.evaluation.score : null);
