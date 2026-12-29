@@ -14,6 +14,7 @@ import requests
 from datetime import datetime, timedelta
 from services.email_service import send_otp_email, send_password_reset_confirmation
 from urllib.parse import urlencode
+from utils.rate_limiter import rate_limit
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -49,6 +50,7 @@ def is_valid_password(password):
     return True, "Password is valid"
 
 @auth_bp.route('/register', methods=['GET', 'POST'])
+@rate_limit('auth_register', ip_config_key='RATE_LIMIT_AUTH_REGISTER_IP', methods=('POST',))
 def register():
     """User registration"""
     if request.method == 'GET':
@@ -140,6 +142,14 @@ def register():
             return redirect(url_for('auth.register'))
 
 @auth_bp.route('/login', methods=['GET', 'POST'])
+@rate_limit(
+    'auth_login',
+    ip_config_key='RATE_LIMIT_AUTH_LOGIN_IP',
+    identifier_config_key='RATE_LIMIT_AUTH_LOGIN_ACCOUNT',
+    identifier_fields=('email_or_username',),
+    identifier_label='account',
+    methods=('POST',),
+)
 def login():
     """User login"""
     if request.method == 'GET':
@@ -703,6 +713,14 @@ def oauth_test_page():
 # ============================================================================
 
 @auth_bp.route('/forgot-password', methods=['GET', 'POST'])
+@rate_limit(
+    'auth_forgot_password',
+    ip_config_key='RATE_LIMIT_AUTH_FORGOT_PASSWORD_IP',
+    identifier_config_key='RATE_LIMIT_AUTH_FORGOT_PASSWORD_EMAIL',
+    identifier_fields=('email',),
+    identifier_label='email',
+    methods=('POST',),
+)
 def forgot_password():
     """
     Forgot password - Request OTP
@@ -792,6 +810,14 @@ def forgot_password():
         }), 500
 
 @auth_bp.route('/verify-otp', methods=['GET', 'POST'])
+@rate_limit(
+    'auth_verify_otp',
+    ip_config_key='RATE_LIMIT_AUTH_VERIFY_OTP_IP',
+    identifier_config_key='RATE_LIMIT_AUTH_VERIFY_OTP_EMAIL',
+    identifier_fields=('email',),
+    identifier_label='email',
+    methods=('POST',),
+)
 def verify_otp():
     """
     Verify OTP and allow password reset
@@ -1052,6 +1078,14 @@ def check_otp_status():
 
 
 @auth_bp.route('/resend-otp', methods=['POST'])
+@rate_limit(
+    'auth_resend_otp',
+    ip_config_key='RATE_LIMIT_AUTH_RESEND_OTP_IP',
+    identifier_config_key='RATE_LIMIT_AUTH_RESEND_OTP_EMAIL',
+    identifier_fields=('email',),
+    identifier_label='email',
+    methods=('POST',),
+)
 def resend_otp():
     """
     Resend OTP (with rate limiting)

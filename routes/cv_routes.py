@@ -11,6 +11,7 @@ from datetime import datetime
 from data.database import get_db_connection
 from services.cv_parser_service import CVParserService
 from routes.auth_routes import require_auth
+from utils.rate_limiter import rate_limit
 
 cv_bp = Blueprint('cv', __name__)
 
@@ -32,6 +33,7 @@ def get_file_size(file):
 
 @cv_bp.route('/upload', methods=['GET', 'POST'])
 @require_auth
+@rate_limit('cv_upload', user_config_key='RATE_LIMIT_CV_UPLOAD_USER', methods=('POST',))
 def upload_cv():
     """Upload and parse CV"""
     if request.method == 'GET':
@@ -401,6 +403,7 @@ def delete_cv(cv_id):
 
 @cv_bp.route('/reparse/<int:cv_id>', methods=['POST'])
 @require_auth
+@rate_limit('cv_reparse', user_config_key='RATE_LIMIT_CV_REPARSE_USER', methods=('POST',))
 def reparse_cv(cv_id):
     """Reparse an existing CV"""
     try:
@@ -520,6 +523,7 @@ def cv_maker():
 
 @cv_bp.route('/ai-generate', methods=['POST'])
 @require_auth
+@rate_limit('cv_ai_generate', user_config_key='RATE_LIMIT_CV_AI_GENERATE_USER', methods=('POST',))
 def ai_generate():
     """AI content generation for CV maker sections"""
     try:
