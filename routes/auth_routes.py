@@ -208,7 +208,7 @@ def login():
             flash(f'Login failed: {str(e)}', 'error')
             return redirect(url_for('auth.login'))
 
-@auth_bp.route('/logout')
+@auth_bp.route('/logout', methods=['POST'])
 def logout():
     """User logout"""
     username = session.get('username', 'User')

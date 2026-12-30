@@ -5,7 +5,9 @@ Production-grade Flask application with proper architecture
 
 from flask import Flask, render_template, session, redirect, url_for
 from flask_session import Session
+from flask_wtf.csrf import CSRFProtect
 import os
+import secrets
 from datetime import timedelta
 
 # Load environment variables from .env file
@@ -23,7 +25,9 @@ from routes.interview_prep_routes import interview_prep_bp
 # Import database initialization
 from data.database import init_db
 
-def create_app():
+_FALLBACK_SECRET_KEY = secrets.token_hex(32)
+
+def create_app(test_config=None):
     """Application factory pattern for Flask app creation"""
     app = Flask(__name__)
     
@@ -31,7 +35,7 @@ def create_app():
     # CRITICAL: Flask Session Configuration for OAuth
     # ============================================================================
     # Use a CONSTANT SECRET_KEY (not random) - required for session persistence
-    app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'skillmatrix-platform-secret-key-2024')
+    app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or _FALLBACK_SECRET_KEY
     
     # Session configuration - CRITICAL for OAuth state parameter
     app.config['SESSION_TYPE'] = 'filesystem'  # Store sessions on filesystem
@@ -44,6 +48,12 @@ def create_app():
     app.config['SESSION_COOKIE_PATH'] = '/'  # Cookie available for all paths
     app.config['SESSION_FILE_THRESHOLD'] = 500  # Max number of sessions to store
     app.config['SESSION_REFRESH_EACH_REQUEST'] = True  # Refresh session on each request
+
+    if test_config:
+        app.config.update(test_config)
+
+    # Protect every unsafe request method across the app and all blueprints.
+    CSRFProtect(app)
     
     # Upload configuration
     app.config['UPLOAD_FOLDER'] = 'uploads'
@@ -87,6 +97,30 @@ def create_app():
     @app.errorhandler(500)
     def internal_error(error):
         return render_template('errors/500.html'), 500
+
+    @app.after_request
+    def add_security_headers(response):
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+        response.headers['Content-Security-Policy'] = (
+            "default-src 'self'; "
+            "base-uri 'self'; "
+            "object-src 'none'; "
+            "frame-ancestors 'none'; "
+            "form-action 'self'; "
+            "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' "
+            "https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com "
+            "https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+            "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; "
+            "img-src 'self' data: blob: https://images.unsplash.com "
+            "https://cdn-icons-png.flaticon.com; "
+            "connect-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+            "worker-src 'self' blob:; "
+            "media-src 'self' blob:"
+        )
+        return response
     
     return app
 app = create_app()
