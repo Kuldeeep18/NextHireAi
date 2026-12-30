@@ -15,7 +15,8 @@
             </div>
 
             <div class="auth-body-modern">
-                <form id="verifyOtpForm" class="auth-form">
+                <form id="verifyOtpForm" class="auth-form" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" id="email" name="email">
                     
                     <div class="form-group-modern">

@@ -1,5 +1,31 @@
 // SkillMatrix Platform - Main JavaScript
 
+// Attach the CSRF token to every same-origin state-changing fetch request.
+(function installCsrfFetchProtection() {
+    const nativeFetch = window.fetch.bind(window);
+    const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+    window.fetch = function (input, init = {}) {
+        const request = input instanceof Request ? input : null;
+        const method = (init.method || request?.method || 'GET').toUpperCase();
+        const requestUrl = new URL(request ? request.url : input, window.location.href);
+
+        if (unsafeMethods.has(method) && requestUrl.origin === window.location.origin) {
+            const tokenElement = document.querySelector('meta[name="csrf-token"]');
+            const token = tokenElement?.content;
+
+            if (token) {
+                const headers = new Headers(request?.headers);
+                new Headers(init.headers).forEach((value, name) => headers.set(name, value));
+                headers.set('X-CSRFToken', token);
+                init = { ...init, headers };
+            }
+        }
+
+        return nativeFetch(input, init);
+    };
+})();
+
 // Global variables
 let currentUser = null;
 let dashboardCharts = {};

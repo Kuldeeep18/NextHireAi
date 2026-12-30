@@ -16,7 +16,8 @@
     <div class="role-selection-container" id="roleSelection">
         <div class="role-selection-card">
             <label class="selection-label">Select Your Target Role</label>
-            <form id="roleSelectionForm" class="selection-form">
+            <form id="roleSelectionForm" class="selection-form" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="form-group-horizontal">
                     <select class="modern-select" id="jobRoleSelect" name="job_role_id" required>
                         <option value="">Choose a role to analyze...</option>

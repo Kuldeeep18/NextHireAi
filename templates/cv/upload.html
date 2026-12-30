@@ -283,7 +283,8 @@
                     <p>Let AI do the heavy lifting — just upload and relax</p>
                 </div>
 
-                <form id="cvUploadForm" enctype="multipart/form-data">
+                <form id="cvUploadForm" method="POST" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="upload-zone" id="uploadArea">
                         <div class="upload-zone-content">
                             <div class="upload-zone-icon">
