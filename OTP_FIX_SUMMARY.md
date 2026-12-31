@@ -19,23 +19,19 @@ The issue occurs when users click "Resend OTP":
 - Shows: "Invalid OTP. You have X attempt(s) remaining."
 - After 3 failed attempts: "Too many failed attempts. Please request a new OTP."
 
-### 2. Added Debug Logging (`services/email_service.py`)
-- OTP is now printed to console for debugging: `[DEBUG] OTP for email@example.com: 123456`
-- **Note:** Remove this in production for security
+### 2. Secure OTP Delivery (`services/email_service.py`)
+- OTP codes are delivered only through the email service and are never printed to application logs.
 
-### 3. Added OTP Status Check Endpoint (`routes/auth_routes.py`)
-- New endpoint: `/auth/check-otp-status` (POST)
-- Returns OTP status: created time, expiry, attempts, etc.
-- Useful for debugging OTP issues
+### 3. OTP Status Is Not Exposed
+- OTP status metadata is not available through a public unauthenticated endpoint.
 
 ## How to Test
 
 1. Start the Flask app
 2. Go to Forgot Password page
 3. Enter your email
-4. Check the console output for: `[DEBUG] OTP for your@email.com: XXXXXX`
-5. Enter the OTP from the console (or from your email)
-6. It should work!
+4. Enter the OTP from the email
+5. It should work!
 
 ## Important Notes
 
