@@ -15,20 +15,98 @@ from routes.auth_routes import require_auth
 cv_bp = Blueprint('cv', __name__)
 
 # Allowed file extensions
-ALLOWED_EXTENSIONS = {'pdf', 'docx'}
-MAX_FILE_SIZE = 16 * 1024 * 1024  # 16MB
+ALLOWED_EXTENSIONS = {'pdf', 'docx','txt'}
+MAX_FILE_SIZE = 5 * 1024 * 1024  # 5MB
+CHUNK_SIZE = 64* 1024  #64 KB
 
 def allowed_file(filename):
     """Check if file extension is allowed"""
-    return '.' in filename and \
-           filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+    if not filename or not isinstance(filename, str):
+        return False
+    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+def read_file_in_chunks(file_storage, max_bytes=MAX_FILE_SIZE, chunk_size=CHUNK_SIZE):
+    """Read upload stream in chunks up to max_bytes + 1 to detect oversized files early."""
+    stream=getattr(file_storage, 'stream', file_storage)
+    if hasattr(stream,'seek'):
+        try:
+            stream.seek(0)
+        except (OSError,ValueError):
+            pass
+    chunks=[]
+    total_bytes=0
+    while True:
+        chunk=stream.read(chunk_size)
+        if not chunk:
+            break
+        total_bytes+=len(chunk)
+        if total_bytes>max_bytes:
+            return None,total_bytes
+        chunks.append(chunk)
+    if hasattr(stream,'seek'):
+        try:
+            stream.seek(0)
+        except (OSError,ValueError):
+            pass
+    return b''.join(chunks),total_bytes
+
 
 def get_file_size(file):
-    """Get file size"""
-    file.seek(0, 2)  # Seek to end
-    size = file.tell()
-    file.seek(0)  # Reset to beginning
-    return size
+    """Return stream size in bytes when seekable, resetting position afterward."""
+    stream=getattr(file,'stream',file)
+    if hasattr(stream,'seek') and hasattr(stream,'tell'):
+        try:
+            current=stream.tell()
+            stream.seek(0,os.SEEK_END)  # Seek to end
+            size=stream.tell()
+            stream.seek(current)  # Reset to original position
+            return size
+        except (OSError,ValueError):
+            pass
+    data,total_bytes=read_file_in_chunks(file,max_bytes=MAX_FILE_SIZE,chunk_size=CHUNK_SIZE)
+    return total_bytes if data is None else len(data)
+def save_upload(file, file_path, max_bytes=MAX_FILE_SIZE, chunk_size=CHUNK_SIZE):
+    """Save uploaded file to disk in chunks, ensuring it doesn't exceed max_bytes."""
+    stream=getattr(file,'stream',file)
+    if hasattr(stream,'seek'):
+        try:
+            stream.seek(0)
+        except (OSError,ValueError):
+            pass
+    total_bytes=0
+    try:
+        with open(file_path, 'wb')as out_file:
+            while True:
+                chunk =stream.read(chunk_size)
+                if not chunk:
+                    break  
+                total_bytes+=len(chunk)
+                if total_bytes>max_bytes:
+                    raise OverflowError(f"File exceeds maximum allowed size ")
+                out_file.write(chunk)
+    except OverflowError:
+        try:
+            if os.path.exists(file_path):
+                os.remove(file_path)
+        except OSError:
+            pass
+        return False,total_bytes,'file_too_large'
+    except Exception:
+        try:
+            if os.path.exists(file_path):
+                os.remove(file_path)
+        except OSError:
+            pass
+        raise
+    if total_bytes==0:
+        try:
+            if os.path.exists(file_path):
+                os.remove(file_path)
+        except OSError:
+            pass
+        return False,0,'empty'
+    return True,total_bytes,None    
+
 
 @cv_bp.route('/upload', methods=['GET', 'POST'])
 @require_auth
@@ -38,6 +116,14 @@ def upload_cv():
         return render_template('cv/upload.html')
     
     try:
+        #Rejecting Oversized requests early when Content-Length is provided
+        content_length=request.content_length
+        if content_length is not None and content_length>MAX_FILE_SIZE + (1024*1024):
+            return jsonify({
+                'success': False,
+                'error': f'File too large. Maximum size is {MAX_FILE_SIZE // (1024*1024)}MB.'
+            }), 413
+            
         # Check if file is present
         if 'cv_file' not in request.files:
             return jsonify({
@@ -47,7 +133,7 @@ def upload_cv():
         
         file = request.files['cv_file']
         
-        if file.filename == '':
+        if not file or file.filename == '':
             return jsonify({
                 'success': False,
                 'error': 'No file selected'
@@ -60,13 +146,13 @@ def upload_cv():
                 'error': 'Invalid file type. Please upload PDF or DOCX files only.'
             }), 400
         
-        # Check file size
-        file_size = get_file_size(file)
-        if file_size > MAX_FILE_SIZE:
+        # Check stream size in chunks to prevet memory exhaustion
+        file_bytes, file_size = read_file_in_chunks(file, max_bytes=MAX_FILE_SIZE)
+        if file_bytes is None:
             return jsonify({
                 'success': False,
                 'error': f'File too large. Maximum size is {MAX_FILE_SIZE // (1024*1024)}MB.'
-            }), 400
+            }), 413
         
         if file_size == 0:
             return jsonify({
@@ -85,8 +171,17 @@ def upload_cv():
         
         file_path = os.path.join(user_upload_dir, unique_filename)
         
-        # Save file
-        file.save(file_path)
+        ok,file_size,reason=save_upload(file,file_path,max_bytes=MAX_FILE_SIZE,chunk_size=CHUNK_SIZE)
+        if not ok and reason=='file_too_large':
+            return jsonify({
+                'success': False,
+                'error': f'File too large. Maximum size is {MAX_FILE_SIZE // (1024*1024)}MB.'
+            }), 413
+        if not ok and reason=='empty':
+            return jsonify({
+                'success': False, 
+                'error': 'File is empty' 
+            }), 400
         
         # Store upload record in database
         conn = get_db_connection()
@@ -174,7 +269,7 @@ def upload_cv():
         return jsonify({
             'success': False,
             'error': f'Upload failed: {str(e)}'
-        }), 500
+        }), 400
 
 @cv_bp.route('/list')
 @require_auth
@@ -218,7 +313,7 @@ def list_cvs():
         return jsonify({
             'success': False,
             'error': f'Failed to retrieve CVs: {str(e)}'
-        }), 500
+        }), 400
 
 @cv_bp.route('/details/<int:cv_id>')
 @require_auth
@@ -299,7 +394,7 @@ def cv_details(cv_id):
         return jsonify({
             'success': False,
             'error': f'Failed to retrieve CV details: {str(e)}'
-        }), 500
+        }), 400
 
 @cv_bp.route('/activate/<int:cv_id>', methods=['POST'])
 @require_auth
@@ -348,7 +443,7 @@ def activate_cv(cv_id):
         return jsonify({
             'success': False,
             'error': f'Failed to activate CV: {str(e)}'
-        }), 500
+        }), 400
 
 @cv_bp.route('/delete/<int:cv_id>', methods=['DELETE'])
 @require_auth
@@ -397,7 +492,7 @@ def delete_cv(cv_id):
         return jsonify({
             'success': False,
             'error': f'Failed to delete CV: {str(e)}'
-        }), 500
+        }), 400
 
 @cv_bp.route('/reparse/<int:cv_id>', methods=['POST'])
 @require_auth
@@ -462,7 +557,7 @@ def reparse_cv(cv_id):
         return jsonify({
             'success': False,
             'error': f'Failed to reparse CV: {str(e)}'
-        }), 500
+        }), 400
 
 @cv_bp.route('/active')
 @require_auth
@@ -508,7 +603,7 @@ def get_active_cv():
         return jsonify({
             'success': False,
             'error': f'Failed to retrieve active CV: {str(e)}'
-        }), 500
+        }), 400
 
 
 @cv_bp.route('/maker')
@@ -540,10 +635,10 @@ def ai_generate():
         if result:
             return jsonify({'success': True, 'data': result})
 
-        return jsonify({'success': False, 'error': 'AI returned an invalid response'}), 500
+        return jsonify({'success': False, 'error': 'AI returned an invalid response'}),400
 
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': str(e)}), 400
 
 
 def _build_cv_section_prompt(section, ctx):

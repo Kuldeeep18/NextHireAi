@@ -3,8 +3,10 @@ CV Parser Service - Extracts structured data from uploaded CVs
 Handles PDF and DOCX files with AI-powered skill extraction via OpenRouter
 """
 
-import PyPDF2
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 import docx
+from pathlib import Path
 import re
 import json
 from data.database import get_db_connection
@@ -22,8 +24,8 @@ class CVParserService:
         try:
             text = ""
             with open(file_path, 'rb') as file:
-                pdf_reader = PyPDF2.PdfReader(file)
-                for page in pdf_reader.pages:
+                pdf_reader = PdfReader(file)
+                for page in   reader.pages:
                     text += page.extract_text() + "\n"
             return text.strip()
         except Exception as e:
@@ -40,16 +42,19 @@ class CVParserService:
         except Exception as e:
             raise Exception(f"Error extracting text from DOCX: {str(e)}")
     
-    def extract_text_from_file(self, file_path):
+    def extract_text_from_file(self, file_path:str)->str:
         """Extract text from supported file formats"""
-        file_extension = file_path.lower().split('.')[-1]
+        file_extension = Path(file_path).suffix.lower().lstrip('.')
         
         if file_extension == 'pdf':
             return self.extract_text_from_pdf(file_path)
         elif file_extension == 'docx':
             return self.extract_text_from_docx(file_path)
+        elif file_extension == 'txt':
+            with open(file_path, 'r', encoding='utf-8',errors="replace") as file:
+                return file.read().strip()
         elif file_extension == 'doc':
-            raise Exception("Legacy .doc files are not supported. Please convert to .docx or PDF.")
+            raise Exception("Legacy .doc files are not supported. Please convert to .docx, .PDF or .txt.")
         else:
             raise Exception(f"Unsupported file format: {file_extension}")
 
@@ -108,7 +113,7 @@ class CVParserService:
     def parse_cv(self, file_path, cv_upload_id):
         """Main method to parse CV using OpenRouter AI"""
         try:
-            # Extract raw text from file (still uses PyPDF2/docx for text extraction)
+            # Extract raw text from file (still uses pypdf/docx for text extraction)
             raw_text = self.extract_text_from_file(file_path)
             
             if not raw_text or len(raw_text.strip()) < 100:

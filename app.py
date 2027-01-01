@@ -7,6 +7,7 @@ from flask import Flask, render_template, session, redirect, url_for
 from flask_session import Session
 import os
 from datetime import timedelta
+from cachelib.file import FileSystemCache
 
 # Load environment variables from .env file
 from dotenv import load_dotenv
@@ -34,7 +35,11 @@ def create_app():
     app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'skillmatrix-platform-secret-key-2024')
     
     # Session configuration - CRITICAL for OAuth state parameter
-    app.config['SESSION_TYPE'] = 'filesystem'  # Store sessions on filesystem
+    app.config['SESSION_TYPE'] = 'cachelib'  # Store sessions on cachelib
+    app.config["SESSION_CACHELIB"] = FileSystemCache(
+        cache_dir="flask_session",
+        threshold=500,
+    )
     app.config['SESSION_PERMANENT'] = True  # Make session permanent to persist across redirects
     app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)
     app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'  # Allow cookies on OAuth redirects
