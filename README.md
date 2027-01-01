@@ -271,6 +271,7 @@ Schema is created in `data/database.py` and includes tables for:
 - companies
 - company_skill_preferences
 - cv_analysis_results
+- interview_sessions (live interviews, kept for 24 hours after the last activity, at most 20 per user)
 
 Initial seed data includes:
 
