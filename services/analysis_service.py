@@ -96,6 +96,7 @@ class AnalysisService:
                 'id': result['id'],
                 'cv_upload_id': result['cv_upload_id'],
                 'filename': result['original_filename'],
+                'raw_text': result['raw_text'],
                 'extracted_skills': json.loads(result['extracted_skills']),
                 'experience_years': result['experience_years'],
                 'education_level': result['education_level'],
