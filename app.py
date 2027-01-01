@@ -6,7 +6,10 @@ Production-grade Flask application with proper architecture
 from flask import Flask, render_template, session, redirect, url_for
 from flask_session import Session
 import os
-from datetime import timedelta
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 # Load environment variables from .env file
 from dotenv import load_dotenv
@@ -21,7 +24,7 @@ from routes.roadmap_routes import roadmap_bp
 from routes.interview_prep_routes import interview_prep_bp
 
 # Import database initialization
-from data.database import init_db
+from data import database
 
 def create_app():
     """Application factory pattern for Flask app creation"""
@@ -63,7 +66,7 @@ def create_app():
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
     
     # Initialize database
-    init_db()
+    database.init_db()
     
     # Register blueprints
     app.register_blueprint(auth_bp, url_prefix='/auth')
@@ -73,6 +76,18 @@ def create_app():
     app.register_blueprint(interview_prep_bp, url_prefix='/interview-prep')
     app.register_blueprint(roadmap_bp, url_prefix='/roadmap')
     
+    @app.get('/api/health')
+    def health():
+        timestamp = datetime.now(timezone.utc).isoformat()
+        # A probe must not create an empty database if the file is missing.
+        uri = Path(database.DATABASE_PATH).absolute().as_uri() + '?mode=ro'
+        try:
+            with closing(sqlite3.connect(uri, uri=True, timeout=1)) as conn:
+                conn.execute('SELECT 1').fetchone()
+        except sqlite3.Error:
+            return {'status': 'unhealthy', 'database': 'unavailable', 'timestamp': timestamp}, 503
+        return {'status': 'healthy', 'database': 'connected', 'timestamp': timestamp}, 200
+
     @app.route('/')
     def index():
         """Landing page route"""
