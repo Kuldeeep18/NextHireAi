@@ -13,13 +13,9 @@ The session is not persisting between the OAuth redirect to Google and the callb
 
 ## Diagnostic Steps
 
-### 1. Use the OAuth Test Page
+### 1. Verify Session Configuration
 
-Visit: http://localhost:5000/auth/oauth-test
-
-This page will help you:
-- Check session configuration
-- Test session persistence
+Check Flask session settings and cookie delivery through normal OAuth login and callback behavior.
 - Verify session files are being created
 - Test the OAuth flow with debug output
 
@@ -145,12 +141,8 @@ if not session_state:
     # In production, this should fail
 ```
 
-### 4. Added Debug Routes
-- `/auth/oauth-test` - Diagnostic test page
-- `/auth/debug/session-info` - Session configuration info
-- `/auth/test/set-session` - Test session persistence
-- `/auth/test/check-session` - Verify session data
-- `/auth/test/clear-session` - Clear session
+### 4. Removed Public Debug Routes
+- OAuth and session diagnostic routes are not registered in the application.
 
 ## Testing Procedure
 
@@ -166,11 +158,9 @@ python app.py
 ```
 
 ### Step 3: Test Session Persistence
-1. Go to http://localhost:5000/auth/oauth-test
-2. Click "Check Session Config" - verify configuration
-3. Click "Set Test Session" - create test session
-4. Click "Check Test Session" - verify it persists
-5. If test session persists, OAuth should work
+1. Start the Flask app with a persistent session backend.
+2. Complete the normal Google OAuth login flow.
+3. Confirm the callback succeeds and the user session remains available.
 
 ### Step 4: Test OAuth
 1. Go to http://localhost:5000/auth/login
@@ -239,9 +229,7 @@ Before production:
    ```
 
 2. **Remove debug routes**
-   - Delete `/auth/oauth-test`
-   - Delete `/auth/debug/session-info`
-   - Delete `/auth/test/*` routes
+   - Keep OAuth and session diagnostic routes unregistered.
 
 3. **Remove debug logging**
    ```python

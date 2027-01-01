@@ -626,78 +626,6 @@ def google_config():
     })
 
 
-@auth_bp.route('/debug/session-info')
-def debug_session_info():
-    """
-    Debug endpoint to check session configuration
-    REMOVE IN PRODUCTION
-    """
-    import os
-    session_dir = 'flask_session'
-    session_files = []
-    
-    if os.path.exists(session_dir):
-        session_files = os.listdir(session_dir)
-    
-    return jsonify({
-        'session_keys': list(session.keys()),
-        'session_modified': session.modified,
-        'session_permanent': session.permanent,
-        'session_files_count': len(session_files),
-        'config': {
-            'SESSION_TYPE': current_app.config.get('SESSION_TYPE'),
-            'SESSION_PERMANENT': current_app.config.get('SESSION_PERMANENT'),
-            'SESSION_COOKIE_SAMESITE': current_app.config.get('SESSION_COOKIE_SAMESITE'),
-            'SESSION_COOKIE_NAME': current_app.config.get('SESSION_COOKIE_NAME'),
-        }
-    })
-
-
-@auth_bp.route('/test/set-session', methods=['POST'])
-def test_set_session():
-    """Test route to set session data"""
-    import secrets
-    test_value = secrets.token_urlsafe(16)
-    session['test_key'] = test_value
-    session.modified = True
-    
-    return jsonify({
-        'success': True,
-        'test_value': test_value,
-        'session_keys': list(session.keys())
-    })
-
-
-@auth_bp.route('/test/check-session')
-def test_check_session():
-    """Test route to check session data"""
-    test_value = session.get('test_key')
-    
-    return jsonify({
-        'success': bool(test_value),
-        'test_value': test_value,
-        'session_keys': list(session.keys()),
-        'message': 'Session persisted!' if test_value else 'Session lost!'
-    })
-
-
-@auth_bp.route('/test/clear-session', methods=['POST'])
-def test_clear_session():
-    """Test route to clear session"""
-    session.clear()
-    
-    return jsonify({
-        'success': True,
-        'message': 'Session cleared'
-    })
-
-
-@auth_bp.route('/oauth-test')
-def oauth_test_page():
-    """OAuth diagnostic test page"""
-    return render_template('auth/oauth_test.html')
-
-
 # ============================================================================
 # FORGOT PASSWORD - OTP-BASED PASSWORD RESET
 # ============================================================================
@@ -1001,54 +929,6 @@ def reset_password():
             'success': False,
             'error': 'An error occurred. Please try again.'
         }), 500
-
-
-@auth_bp.route('/check-otp-status', methods=['POST'])
-def check_otp_status():
-    """
-    Check OTP status for debugging (development only)
-    """
-    try:
-        data = request.get_json() if request.is_json else request.form
-        email = data.get('email', '').strip().lower()
-        
-        if not email:
-            return jsonify({'success': False, 'error': 'Email required'}), 400
-        
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        
-        cursor.execute('''
-            SELECT id, created_at, expires_at, attempt_count, is_used,
-                   CASE WHEN datetime('now') > expires_at THEN 1 ELSE 0 END as is_expired
-            FROM password_reset_otp
-            WHERE email = ?
-            ORDER BY created_at DESC
-            LIMIT 1
-        ''', (email,))
-        
-        otp_record = cursor.fetchone()
-        conn.close()
-        
-        if not otp_record:
-            return jsonify({
-                'success': True,
-                'status': 'No OTP found for this email'
-            })
-        
-        return jsonify({
-            'success': True,
-            'status': {
-                'created_at': otp_record['created_at'],
-                'expires_at': otp_record['expires_at'],
-                'is_expired': bool(otp_record['is_expired']),
-                'attempt_count': otp_record['attempt_count'],
-                'is_used': bool(otp_record['is_used']),
-                'remaining_attempts': max(0, 3 - otp_record['attempt_count'])
-            }
-        })
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
 
 
 @auth_bp.route('/resend-otp', methods=['POST'])
