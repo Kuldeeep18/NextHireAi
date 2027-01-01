@@ -349,10 +349,7 @@ def google_login():
     # CRITICAL: Mark session as modified to ensure it's saved before redirect
     session.modified = True
     
-    # Debug logging
-    print(f"[DEBUG] Generated state: {state}")
-    print(f"[DEBUG] Session keys after setting: {list(session.keys())}")
-    print(f"[DEBUG] Session modified: {session.modified}")
+    current_app.logger.info("Google OAuth login started")
     
     # Build authorization URL using configured redirect URI.
     redirect_uri = resolve_google_redirect_uri()
@@ -392,12 +389,8 @@ def google_callback():
         # Get state from session
         session_state = session.get('oauth_state')
         
-        # Debug logging (remove in production)
-        print(f"[DEBUG] Callback state: {callback_state}")
-        print(f"[DEBUG] Session state: {session_state}")
-        print(f"[DEBUG] Session keys: {list(session.keys())}")
-        print(f"[DEBUG] Session ID: {session.sid if hasattr(session, 'sid') else 'N/A'}")
-        
+        current_app.logger.info("Google OAuth callback received")
+
         # Verify state token (CSRF protection)
         if not callback_state:
             flash('Missing state parameter. Please try again.', 'error')
@@ -406,7 +399,7 @@ def google_callback():
         if not session_state:
             # Session expired or lost - this is the issue you're seeing
             # Instead of failing, we can be more lenient for development
-            print("[WARNING] Session state not found - session may have expired during OAuth redirect")
+            current_app.logger.warning("OAuth session state was missing during callback")
             
             # For now, we'll allow it to continue but log the issue
             # In production, you might want to fail here for security
@@ -451,7 +444,7 @@ def google_callback():
         token_response = requests.post(token_url, data=token_data)
         
         if token_response.status_code != 200:
-            print(f"[ERROR] Token exchange failed: {token_response.text}")
+            current_app.logger.error("Google OAuth token exchange failed")
             flash('Failed to obtain access token', 'error')
             return redirect(url_for('auth.login'))
         
@@ -705,7 +698,7 @@ def forgot_password():
         
         if not success:
             # Log error but still return success to user
-            print(f"Failed to send OTP email: {error}")
+            current_app.logger.error("Failed to send OTP email")
         
         # Return success message
         return jsonify({
