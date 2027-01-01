@@ -11,14 +11,22 @@ import os
 
 app = Flask(__name__)
 
+def _env_flag(name, default=False):
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {'1', 'true', 'yes', 'on'}
+
+
 # Same configuration as main app
-app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'skillmatrix-platform-secret-key-2024')
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or 'local-session-test-only'
 app.config['SESSION_TYPE'] = 'filesystem'
 app.config['SESSION_PERMANENT'] = True
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-app.config['SESSION_COOKIE_SECURE'] = False
+app.config['SESSION_COOKIE_SECURE'] = _env_flag('SESSION_COOKIE_SECURE', default=False)
 app.config['SESSION_COOKIE_HTTPONLY'] = True
+
 
 Session(app)
 
@@ -95,4 +103,9 @@ if __name__ == '__main__':
     print("3. Click 'Check State' to simulate OAuth callback")
     print("4. If state persists, OAuth will work!")
     print("=" * 60)
-    app.run(debug=True, port=5001)
+    app.run(
+        debug=_env_flag('FLASK_DEBUG', default=False),
+        host=os.environ.get('HOST', '127.0.0.1'),
+        port=int(os.environ.get('PORT', '5001')),
+    )
+
