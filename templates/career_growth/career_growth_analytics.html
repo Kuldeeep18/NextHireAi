@@ -1524,7 +1524,7 @@
     /* ============================================
        LIGHT MODE MODAL STYLES
        ============================================ */
-    
+
     /* Light Mode - Modal Overlay */
     [data-theme="light"] .modal-overlay,
     :root:not([data-theme="dark"]) .modal-overlay {
@@ -1624,7 +1624,7 @@
     /* ============================================
        DARK MODE MODAL STYLES - ENHANCED
        ============================================ */
-    
+
     /* Dark Mode - Modal Overlay */
     [data-theme="dark"] .modal-overlay {
         background: rgba(0, 0, 0, 0.75);
@@ -2102,7 +2102,7 @@
 
             if (result.success && result.roles.length > 0) {
                 const select = document.getElementById('marketRole');
-                select.innerHTML = '<option value="" disabled selected>Select a role...</option>' + 
+                select.innerHTML = '<option value="" disabled selected>Select a role...</option>' +
                     result.roles.map(role =>
                         `<option value="${role}">${role}</option>`
                     ).join('');
@@ -2160,13 +2160,13 @@
 
     async function updateMarketData() {
         const role = document.getElementById('marketRole').value;
-        
+
         console.log('\n🔄 ========================================');
         console.log('🔄 UPDATE MARKET DATA TRIGGERED');
         console.log('🔄 ========================================');
         console.log('📋 Selected Role:', role);
         console.log('⏰ Timestamp:', new Date().toISOString());
-        
+
         // If no role selected, don't proceed
         if (!role) {
             console.warn('⚠️ No role selected, aborting');
@@ -2340,7 +2340,7 @@
         roleSpans.forEach(span => span.textContent = role);
 
         try {
-            const response = await fetch(`/analysis/api/career-growth-data?role=${role}`);
+            const response = await fetch(`/analysis/api/career-growth-data?role=${encodeURIComponent(role)}`);
             const data = await response.json();
 
             if (data.success) {
@@ -2452,7 +2452,7 @@
         console.log(`\n🔄 === UPDATING HIRING READINESS ===`);
         console.log(`📋 Target Role: ${role}`);
         console.log(`⏰ Timestamp: ${new Date().toISOString()}`);
-        
+
         // Set loading state
         const currentReadinessEl = document.getElementById('currentReadiness');
         const projectedReadinessEl = document.getElementById('projectedReadiness');
@@ -2575,7 +2575,7 @@
                 has_cv: data.has_cv,
                 timestamp: new Date().toISOString()
             };
-            
+
             console.log('💾 ========================================');
             console.log('💾 STORED HIRING READINESS DATA');
             console.log('💾 ========================================');
@@ -2634,7 +2634,7 @@
         const role = document.getElementById('marketRole').value || 'Data Scientist';
         console.log('Manual refresh triggered for role:', role);
         updateHiringReadiness(role);
-        
+
         // Update modal if it's open
         if (document.getElementById('hiringReadinessModal').style.display === 'block') {
             updateModalWithRoleData(role);
@@ -2752,7 +2752,7 @@
         const modal = document.getElementById('skillModal');
 
         try {
-            const response = await fetch(`/analysis/api/skill-details?skill=${skillName}`);
+            const response = await fetch(`/analysis/api/skill-details?skill=${encodeURIComponent(skillName)}`);
             const data = await response.json();
 
             if (data.success) {
@@ -2789,7 +2789,7 @@
     function openHiringReadinessModal() {
         console.log('🔓 Opening Hiring Readiness Modal');
         console.log('📊 Current Data:', currentHiringReadinessData);
-        
+
         // Check if we have data
         if (!currentHiringReadinessData) {
             console.warn('⚠️ No hiring readiness data available yet. Fetching...');
@@ -2805,10 +2805,10 @@
                 return;
             }
         }
-        
+
         document.getElementById('hiringReadinessModal').style.display = 'block';
         document.body.style.overflow = 'hidden';
-        
+
         // Update modal with current role data
         const currentRole = document.getElementById('marketRole').value;
         if (currentRole) {
@@ -2824,29 +2824,29 @@
     function updateModalWithRoleData(role) {
         console.log('🔄 Updating modal with role data:', role);
         console.log('📊 Current stored data:', currentHiringReadinessData);
-        
+
         // Update role indicator in modal header
         const roleIndicator = document.getElementById('modalRoleIndicator');
         if (roleIndicator && currentHiringReadinessData) {
             roleIndicator.textContent = `For ${role}`;
         }
-        
+
         // Update role-specific information in the modal
         const modalTargetRole = document.getElementById('modalTargetRole');
         const modalExampleRole = document.getElementById('modalExampleRole');
-        
+
         if (modalTargetRole) {
             modalTargetRole.textContent = role;
         } else {
             console.warn('⚠️ modalTargetRole element not found');
         }
-        
+
         if (modalExampleRole) {
             modalExampleRole.textContent = role;
         } else {
             console.warn('⚠️ modalExampleRole element not found');
         }
-        
+
         // Update core skills based on role
         const roleSkills = {
             'Data Scientist': ['Python', 'SQL', 'Machine Learning', 'Statistics', 'Data Analysis'],
@@ -2860,7 +2860,7 @@
             'UI/UX Designer': ['Figma', 'User Research', 'Wireframing', 'Prototyping', 'UI Design'],
             'Mobile Developer': ['Mobile Development', 'iOS', 'Android', 'React Native', 'Flutter']
         };
-        
+
         const coreSkills = roleSkills[role] || roleSkills['Data Scientist'];
         const skillsList = document.getElementById('modalCoreSkills');
         if (skillsList) {
@@ -2875,11 +2875,11 @@
         console.log('toggleBreakdown called with:', breakdownId);
         const breakdown = document.getElementById(breakdownId);
         console.log('Found breakdown element:', breakdown);
-        
+
         if (breakdown) {
             const isHidden = breakdown.style.display === 'none' || breakdown.style.display === '';
             console.log('Is hidden:', isHidden);
-            
+
             if (isHidden) {
                 // Hide all other breakdowns first
                 document.querySelectorAll('.component-breakdown').forEach(bd => {
@@ -2888,11 +2888,11 @@
                 // Show this breakdown
                 breakdown.style.display = 'block';
                 console.log('Showing breakdown');
-                
+
                 // Scroll the breakdown into view smoothly
                 setTimeout(() => {
-                    breakdown.scrollIntoView({ 
-                        behavior: 'smooth', 
+                    breakdown.scrollIntoView({
+                        behavior: 'smooth',
                         block: 'nearest',
                         inline: 'nearest'
                     });
@@ -2909,18 +2909,18 @@
     function updateModalCalculationExample() {
         console.log('📊 === UPDATING MODAL CALCULATION ===');
         console.log('Current Hiring Readiness Data:', currentHiringReadinessData);
-        
+
         // Use stored hiring readiness data if available
         if (currentHiringReadinessData && currentHiringReadinessData.breakdown) {
             const data = currentHiringReadinessData;
             const breakdown = data.breakdown;
-            
+
             console.log('✅ Using actual breakdown data:');
             console.log('  - Skill Match:', breakdown.skill_match);
             console.log('  - ATS Compatibility:', breakdown.ats_compatibility);
             console.log('  - Experience Alignment:', breakdown.experience_alignment);
             console.log('  - Resume Completeness:', breakdown.resume_completeness);
-            
+
             // Update all current score references with actual data
             const modalCurrentScore = document.getElementById('modalCurrentScore');
             const modalCurrentScore2 = document.getElementById('modalCurrentScore2');
@@ -2932,38 +2932,38 @@
             const modalExperienceScore2 = document.getElementById('modalExperienceScore2');
             const modalCompletenessScore = document.getElementById('modalCompletenessScore');
             const modalCompletenessScore2 = document.getElementById('modalCompletenessScore2');
-            
+
             console.log('🔍 Checking if modal elements exist:');
             console.log('  - modalCurrentScore:', !!modalCurrentScore);
             console.log('  - modalSkillScore:', !!modalSkillScore);
             console.log('  - modalAtsScore:', !!modalAtsScore);
             console.log('  - modalExperienceScore:', !!modalExperienceScore);
             console.log('  - modalCompletenessScore:', !!modalCompletenessScore);
-            
+
             if (modalCurrentScore) {
                 modalCurrentScore.textContent = data.current_readiness;
                 console.log('✏️ Set modalCurrentScore to:', data.current_readiness);
             }
             if (modalCurrentScore2) modalCurrentScore2.textContent = data.current_readiness;
-            
+
             const modalActualProjectedShort = document.getElementById('modalActualProjectedShort');
             const modalActualProjected = document.getElementById('modalActualProjected');
-            
+
             if (modalActualProjectedShort) modalActualProjectedShort.textContent = data.projected_readiness;
             if (modalActualProjected) modalActualProjected.textContent = data.projected_readiness;
-            
+
             // Use actual breakdown scores from API
             const skillScore = breakdown.skill_match || 0;
             const atsScore = breakdown.ats_compatibility || 0;
             const experienceScore = breakdown.experience_alignment || 0;
             const completenessScore = breakdown.resume_completeness || 0;
-            
+
             console.log('📝 Setting component scores:');
             console.log('  - Skill Score:', skillScore);
             console.log('  - ATS Score:', atsScore);
             console.log('  - Experience Score:', experienceScore);
             console.log('  - Completeness Score:', completenessScore);
-            
+
             // Update component scores with actual values
             if (modalSkillScore) {
                 modalSkillScore.textContent = skillScore;
@@ -2985,30 +2985,30 @@
                 console.log('✏️ Set modalExperienceScore to:', experienceScore);
             }
             if (modalExperienceScore2) modalExperienceScore2.textContent = experienceScore;
-            
+
             // Update breakdown details for Skills
             const coreSkillsMatched = Math.floor(skillScore / 14); // Each core skill = 14 points (70/5)
             const coreSkillsScore = coreSkillsMatched * 14;
             const secondarySkillsScore = skillScore - coreSkillsScore;
             const secondarySkillsMatched = Math.floor(secondarySkillsScore / 4.3); // Approx 30/7
-            
+
             document.getElementById('coreSkillsFill').style.width = (coreSkillsScore / 70 * 100) + '%';
             document.getElementById('coreSkillsValue').textContent = `${coreSkillsMatched}/5 matched = ${coreSkillsScore} points`;
             document.getElementById('secondarySkillsFill').style.width = (secondarySkillsScore / 30 * 100) + '%';
             document.getElementById('secondarySkillsValue').textContent = `${secondarySkillsMatched}/7 matched = ${Math.round(secondarySkillsScore)} points`;
             document.getElementById('skillsTotalCalc').textContent = `${coreSkillsScore} + ${Math.round(secondarySkillsScore)} = ${skillScore}%`;
-            
+
             const skillsContribution = (skillScore * 0.4).toFixed(1);
             document.getElementById('skillsContribution').textContent = `${skillScore}% × 40% = ${skillsContribution} points`;
             document.getElementById('skillsCalcFinal').textContent = skillsContribution;
-            
+
             // Update breakdown details for ATS
             const keywordsPoints = Math.round(atsScore * 0.3);
             const sectionsPoints = Math.round(atsScore * 0.32);
             const achievementsPoints = Math.round(atsScore * 0.17);
             const verbsPoints = Math.round(atsScore * 0.15);
             const formatPoints = Math.round(atsScore * 0.06);
-            
+
             document.getElementById('keywordsFill').style.width = (keywordsPoints / 30 * 100) + '%';
             document.getElementById('keywordsValue').textContent = `${keywordsPoints}/30 points`;
             document.getElementById('sectionsFill').style.width = (sectionsPoints / 25 * 100) + '%';
@@ -3020,16 +3020,16 @@
             document.getElementById('formatFill').style.width = (formatPoints / 10 * 100) + '%';
             document.getElementById('formatValue').textContent = `${formatPoints}/10 points`;
             document.getElementById('atsTotalCalc').textContent = `${keywordsPoints} + ${sectionsPoints} + ${achievementsPoints} + ${verbsPoints} + ${formatPoints} = ${atsScore}%`;
-            
+
             const atsContribution = (atsScore * 0.25).toFixed(1);
             document.getElementById('atsContribution').textContent = `${atsScore}% × 25% = ${atsContribution} points`;
             document.getElementById('atsCalcFinal').textContent = atsContribution;
-            
+
             // Update breakdown details for Experience
             const yearsPoints = Math.round(experienceScore * 0.44);
             const positionsPoints = Math.round(experienceScore * 0.22);
             const relevancePoints = Math.round(experienceScore * 0.34);
-            
+
             document.getElementById('yearsFill').style.width = (yearsPoints / 40 * 100) + '%';
             document.getElementById('yearsValue').textContent = `${yearsPoints}/40 points`;
             document.getElementById('positionsFill').style.width = (positionsPoints / 30 * 100) + '%';
@@ -3037,17 +3037,17 @@
             document.getElementById('relevanceFill').style.width = (relevancePoints / 30 * 100) + '%';
             document.getElementById('relevanceValue').textContent = `${relevancePoints}/30 points`;
             document.getElementById('experienceTotalCalc').textContent = `${yearsPoints} + ${positionsPoints} + ${relevancePoints} = ${experienceScore}%`;
-            
+
             const experienceContribution = (experienceScore * 0.2).toFixed(1);
             document.getElementById('experienceContribution').textContent = `${experienceScore}% × 20% = ${experienceContribution} points`;
             document.getElementById('experienceCalcFinal').textContent = experienceContribution;
-            
+
             // Update breakdown details for Completeness
             const projectsPoints = Math.round(completenessScore * 0.18);
             const achievementsListPoints = Math.round(completenessScore * 0.36);
             const bulletsPoints = Math.round(completenessScore * 0.18);
             const criticalSectionsPoints = Math.round(completenessScore * 0.28);
-            
+
             document.getElementById('projectsFill').style.width = (projectsPoints / 30 * 100) + '%';
             document.getElementById('projectsValue').textContent = `${projectsPoints}/30 points`;
             document.getElementById('achievementsListFill').style.width = (achievementsListPoints / 30 * 100) + '%';
@@ -3057,18 +3057,18 @@
             document.getElementById('criticalSectionsFill').style.width = (criticalSectionsPoints / 20 * 100) + '%';
             document.getElementById('criticalSectionsValue').textContent = `${criticalSectionsPoints}/20 points`;
             document.getElementById('completenessTotalCalc').textContent = `${projectsPoints} + ${achievementsListPoints} + ${bulletsPoints} + ${criticalSectionsPoints} = ${completenessScore}%`;
-            
+
             const completenessContribution = (completenessScore * 0.15).toFixed(2);
             document.getElementById('completenessContribution').textContent = `${completenessScore}% × 15% = ${completenessContribution} points`;
             document.getElementById('completenessCalcFinal').textContent = completenessContribution;
-            
+
             // Update final total
             const totalFinal = (parseFloat(skillsContribution) + parseFloat(atsContribution) + parseFloat(experienceContribution) + parseFloat(completenessContribution)).toFixed(0);
             document.getElementById('totalScoreFinal').textContent = totalFinal;
-            
+
             // Calculate improvement potential and show/hide items
             let totalGain = 0;
-            
+
             const skillPotentialItem = document.getElementById('skillPotentialItem');
             if (skillScore < 70) {
                 skillPotentialItem.style.display = 'flex';
@@ -3076,7 +3076,7 @@
             } else {
                 skillPotentialItem.style.display = 'none';
             }
-            
+
             const atsPotentialItem = document.getElementById('atsPotentialItem');
             if (atsScore < 70) {
                 atsPotentialItem.style.display = 'flex';
@@ -3084,7 +3084,7 @@
             } else {
                 atsPotentialItem.style.display = 'none';
             }
-            
+
             const completenessPotentialItem = document.getElementById('completenessPotentialItem');
             if (completenessScore < 70) {
                 completenessPotentialItem.style.display = 'flex';
@@ -3092,7 +3092,7 @@
             } else {
                 completenessPotentialItem.style.display = 'none';
             }
-            
+
             const experiencePotentialItem = document.getElementById('experiencePotentialItem');
             if (experienceScore < 60) {
                 experiencePotentialItem.style.display = 'flex';
@@ -3100,7 +3100,7 @@
             } else {
                 experiencePotentialItem.style.display = 'none';
             }
-            
+
             // Calculate actual improvement gain
             const actualGain = projectedScore - currentScore;
             document.getElementById('modalImprovementGain').textContent = actualGain;
@@ -3110,77 +3110,77 @@
             document.getElementById('modalImprovementGain5').textContent = actualGain;
             document.getElementById('modalCurrentScore3').textContent = currentScore;
             document.getElementById('modalActualProjected2').textContent = projectedScore;
-            
+
             // Update improvement breakdown details
             // Update component scores in breakdown
             document.getElementById('skillScoreCheck').textContent = skillScore;
             document.getElementById('atsScoreCheck').textContent = atsScore;
             document.getElementById('completenessScoreCheck').textContent = completenessScore;
             document.getElementById('experienceScoreCheck').textContent = experienceScore;
-            
+
             // Show/hide improvement calc items based on thresholds
             const skillImprovementCalc = document.getElementById('skillImprovementCalc');
             const atsImprovementCalc = document.getElementById('atsImprovementCalc');
             const completenessImprovementCalc = document.getElementById('completenessImprovementCalc');
             const experienceImprovementCalc = document.getElementById('experienceImprovementCalc');
-            
+
             let totalPotential = 0;
-            
+
             if (skillScore < 70) {
                 skillImprovementCalc.style.display = 'block';
                 totalPotential += 8;
             } else {
                 skillImprovementCalc.style.display = 'none';
             }
-            
+
             if (atsScore < 70) {
                 atsImprovementCalc.style.display = 'block';
                 totalPotential += 6;
             } else {
                 atsImprovementCalc.style.display = 'none';
             }
-            
+
             if (completenessScore < 70) {
                 completenessImprovementCalc.style.display = 'block';
                 totalPotential += 5;
             } else {
                 completenessImprovementCalc.style.display = 'none';
             }
-            
+
             if (experienceScore < 60) {
                 experienceImprovementCalc.style.display = 'block';
                 totalPotential += 4;
             } else {
                 experienceImprovementCalc.style.display = 'none';
             }
-            
+
             // Calculate total potential and max allowed
             const maxAllowed = Math.min(25, totalPotential);
             const safetyFactor = totalPotential > 0 ? (actualGain / totalPotential * 100).toFixed(0) : 85;
-            
+
             // Build the total potential string
             let potentialParts = [];
             if (skillScore < 70) potentialParts.push('8');
             if (atsScore < 70) potentialParts.push('6');
             if (completenessScore < 70) potentialParts.push('5');
             if (experienceScore < 60) potentialParts.push('4');
-            
-            const potentialString = potentialParts.length > 0 
+
+            const potentialString = potentialParts.length > 0
                 ? potentialParts.join(' + ') + ' = ' + totalPotential + ' points'
                 : '0 points (all components already strong)';
-            
+
             document.getElementById('totalPotentialImprovement').textContent = potentialString;
             document.getElementById('totalPotentialImprovement2').textContent = totalPotential;
             document.getElementById('maxAllowedImprovement').textContent = maxAllowed;
             document.getElementById('maxAllowedImprovement2').textContent = maxAllowed;
-            
+
             // Update competitiveness levels
             const currentComp = getCompetitivenessFromScore(currentScore);
             const projectedComp = getCompetitivenessFromScore(projectedScore);
-            
+
             document.getElementById('modalCurrentCompetitiveness').textContent = currentComp;
             document.getElementById('modalProjectedCompetitiveness').textContent = projectedComp;
-            
+
             console.log('✅ Modal updated with actual data');
         } else {
             console.warn('⚠️ No hiring readiness data available - showing loading state');
@@ -3240,7 +3240,7 @@
 
         // KPI Cards
         document.getElementById('liveJobCount').textContent = data.job_count.toLocaleString('en-IN');
-        
+
         const rupeeSymbol = '\u20B9';
         const avgLakhs = (data.salary.average / 100000).toFixed(1);
         document.getElementById('liveAvgSalary').textContent = rupeeSymbol + avgLakhs + ' L';
@@ -3405,22 +3405,27 @@
     }
     // ===== END LIVE MARKET PULSE =====
 
-    function switchModalTab(tabName) {
+    function switchModalTab(tabName, buttonEl) {
         // Hide all tab contents
         document.querySelectorAll('.modal-tab-content').forEach(tab => {
             tab.classList.remove('active');
         });
-        
+
         // Remove active class from all tab buttons
         document.querySelectorAll('.modal-tab-btn').forEach(btn => {
             btn.classList.remove('active');
         });
-        
+
         // Show selected tab content
         document.getElementById(tabName + 'Tab').classList.add('active');
-        
+
         // Add active class to clicked button
-        event.target.classList.add('active');
+        const clickedBtn = buttonEl
+    ? buttonEl.closest('.modal-tab-btn')
+    : (typeof event !== 'undefined' && event?.target?.closest?.('.modal-tab-btn'));
+if (clickedBtn) {
+    clickedBtn.classList.add('active');
+}
     }
 </script>
 
@@ -3434,19 +3439,19 @@
             </h2>
             <span class="close" onclick="closeHiringReadinessModal()">&times;</span>
         </div>
-        
+
         <!-- Modal Tabs -->
         <div class="modal-tabs">
-            <button class="modal-tab-btn active" onclick="switchModalTab('calculation')">
+            <button class="modal-tab-btn active" onclick="switchModalTab('calculation',this)">
                 <i class="fas fa-calculator"></i> How It's Calculated
             </button>
-            <button class="modal-tab-btn" onclick="switchModalTab('components')">
+            <button class="modal-tab-btn" onclick="switchModalTab('components',this)">
                 <i class="fas fa-puzzle-piece"></i> Score Components
             </button>
-            <button class="modal-tab-btn" onclick="switchModalTab('improvement')">
+            <button class="modal-tab-btn" onclick="switchModalTab('improvement',this)">
                 <i class="fas fa-rocket"></i> How to Improve
             </button>
-            <button class="modal-tab-btn" onclick="switchModalTab('timeline')">
+            <button class="modal-tab-btn" onclick="switchModalTab('timeline',this)">
                 <i class="fas fa-clock"></i> Improvement Timeline
             </button>
         </div>
@@ -3714,7 +3719,7 @@
                                 <p class="breakdown-explanation">
                                     The system checks each component to see if it's below the threshold. If yes, you can improve it:
                                 </p>
-                                
+
                                 <div class="improvement-calc-item" id="skillImprovementCalc">
                                     <div class="improvement-check">
                                         <i class="fas fa-check-circle"></i>
@@ -3884,8 +3889,8 @@
                             </div>
                         </div>
                         <div class="your-position">
-                            <strong>Your Position:</strong> 
-                            <span id="modalCurrentCompetitiveness">Medium</span> → 
+                            <strong>Your Position:</strong>
+                            <span id="modalCurrentCompetitiveness">Medium</span> →
                             <span id="modalProjectedCompetitiveness">High</span> (after improvements)
                         </div>
                     </div>
@@ -3911,7 +3916,7 @@
             <div id="componentsTab" class="modal-tab-content">
                 <div class="components-breakdown">
                     <h3><i class="fas fa-puzzle-piece"></i> Score Components Breakdown</h3>
-                    
+
                     <div class="component-section">
                         <div class="component-header">
                             <h4><i class="fas fa-code"></i> 1. Skill Match (40% weight)</h4>
@@ -3999,7 +4004,7 @@
             <div id="improvementTab" class="modal-tab-content">
                 <div class="improvement-guide">
                     <h3><i class="fas fa-rocket"></i> How to Improve Your Score</h3>
-                    
+
                     <div class="improvement-priority">
                         <h4><i class="fas fa-star"></i> Priority 1: Core Skills (Highest Impact)</h4>
                         <div class="priority-box high-priority">
@@ -4093,7 +4098,7 @@
                                 <li>❌ <strong>Leadership Experience</strong>: Needs actual management roles</li>
                             </ul>
                             <p class="warning-note">
-                                <i class="fas fa-lightbulb"></i> 
+                                <i class="fas fa-lightbulb"></i>
                                 Focus on what you CAN improve in 3-6 months. The rest will come with time and experience.
                             </p>
                         </div>
@@ -4105,7 +4110,7 @@
             <div id="timelineTab" class="modal-tab-content">
                 <div class="timeline-guide">
                     <h3><i class="fas fa-clock"></i> Realistic Improvement Timeline</h3>
-                    
+
                     <div class="timeline-overview">
                         <p class="timeline-intro">
                             Here's a realistic 6-month plan to improve your Hiring Readiness Score from <strong>Medium</strong> to <strong>High</strong> competitiveness:
