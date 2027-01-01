@@ -383,35 +383,28 @@ def google_callback():
     CRITICAL: This route validates the state parameter from session
     """
     try:
-        # Get state from callback URL
+        # Consume OAuth CSRF state token once from session before validation
         callback_state = request.args.get('state')
-        
-        # Get state from session
-        session_state = session.get('oauth_state')
-        
+        session_state = session.pop('oauth_state', None)
+
         current_app.logger.info("Google OAuth callback received")
 
         # Verify state token (CSRF protection)
-        if not callback_state:
+        if not isinstance(callback_state, str) or not callback_state:
             flash('Missing state parameter. Please try again.', 'error')
             return redirect(url_for('auth.login'))
-        
-        if not session_state:
-            # Session expired or lost - this is the issue you're seeing
-            # Instead of failing, we can be more lenient for development
+
+        if not isinstance(session_state, str) or not session_state:
             current_app.logger.warning("OAuth session state was missing during callback")
-            
-            # For now, we'll allow it to continue but log the issue
-            # In production, you might want to fail here for security
-            # Uncomment the next two lines to enforce strict state validation:
-            # flash('Session expired. Please try logging in again.', 'error')
-            # return redirect(url_for('auth.login'))
-        elif callback_state != session_state:
+            flash('Session expired or invalid state. Please try logging in again.', 'error')
+            return redirect(url_for('auth.login'))
+
+        if not secrets.compare_digest(
+            session_state.encode('utf-8'),
+            callback_state.encode('utf-8'),
+        ):
             flash('Invalid state parameter. Please try again.', 'error')
             return redirect(url_for('auth.login'))
-        
-        # State is valid (or we're being lenient) - clear it from session
-        session.pop('oauth_state', None)
         
         # Check for errors from Google
         error = request.args.get('error')
