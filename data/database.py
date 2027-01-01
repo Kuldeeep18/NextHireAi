@@ -15,6 +15,31 @@ def get_db_connection():
     conn.execute('PRAGMA foreign_keys = ON')  # Enable foreign key constraints
     return conn
 
+def _migrate_users_table(cursor):
+    """Idempotently align legacy users table columns with auth routes."""
+    cursor.execute('PRAGMA table_info(users)')
+    columns = {row[1] for row in cursor.fetchall()}
+
+    if 'auth_provider' not in columns:
+        cursor.execute(
+            "ALTER TABLE users ADD COLUMN auth_provider VARCHAR(20) DEFAULT 'local'"
+        )
+        if 'provider' in columns:
+            cursor.execute(
+                "UPDATE users SET auth_provider = COALESCE(NULLIF(provider, ''), 'local')"
+            )
+
+    if 'google_id' not in columns:
+        cursor.execute('ALTER TABLE users ADD COLUMN google_id VARCHAR(255)')
+
+    if 'profile_pic' not in columns:
+        cursor.execute('ALTER TABLE users ADD COLUMN profile_pic VARCHAR(500)')
+        if 'profile_picture' in columns:
+            cursor.execute(
+                'UPDATE users SET profile_pic = profile_picture '
+                'WHERE profile_picture IS NOT NULL'
+            )
+
 def init_db():
     """Initialize database with all required tables and seed data"""
     conn = get_db_connection()
@@ -27,11 +52,27 @@ def init_db():
             username VARCHAR(50) UNIQUE NOT NULL,
             email VARCHAR(100) UNIQUE NOT NULL,
             password_hash VARCHAR(255),
-            provider VARCHAR(20) DEFAULT 'local',
+            auth_provider VARCHAR(20) DEFAULT 'local',
             google_id VARCHAR(255),
-            profile_picture VARCHAR(500),
+            profile_pic VARCHAR(500),
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    _migrate_users_table(cursor)
+
+    # Password reset OTP table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS password_reset_otp (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email VARCHAR(100) NOT NULL,
+            otp_hash VARCHAR(255) NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            expires_at TIMESTAMP NOT NULL,
+            attempt_count INTEGER DEFAULT 0,
+            is_used BOOLEAN DEFAULT 0,
+            resend_count INTEGER DEFAULT 0,
+            last_resend_at TIMESTAMP
         )
     ''')
     
@@ -158,6 +199,7 @@ def init_db():
     
     # Create indexes for better performance
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_password_reset_otp_email ON password_reset_otp(email)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_cv_uploads_user_id ON cv_uploads(user_id)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_parsed_cv_data_cv_upload_id ON parsed_cv_data(cv_upload_id)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_skills_taxonomy_name ON skills_taxonomy(skill_name)')
