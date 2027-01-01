@@ -88,7 +88,8 @@ class CVEssentialsComplianceService:
     
     def evaluate_cv_compliance(self, cv_upload_id):
         """
-        Evaluate CV compliance using AI-first analysis.
+        Evaluate CV compliance using deterministic rubric scoring with AI enrichment
+        and automatic rule-based fallback when AI is unavailable.
         """
         try:
             # Get CV data
@@ -98,7 +99,7 @@ class CVEssentialsComplianceService:
                     'success': False,
                     'error': 'CV data not found in database'
                 }
-            
+
             # Check if CV has extracted text
             cv_text = cv_data.get('extracted_text', '')
             if not cv_text:
@@ -106,66 +107,304 @@ class CVEssentialsComplianceService:
                     'success': False,
                     'error': 'CV text not found. The CV may not have been processed yet.'
                 }
-            
+
             if len(cv_text.strip()) < 50:
                 return {
                     'success': False,
                     'error': 'CV analysis failed - insufficient or unreadable text content (less than 50 characters)'
                 }
 
-            # AI-based deep compliance analysis
-            ai_service = OpenRouterCVService()
-            ai_analysis = ai_service.analyze_cv_compliance(
-                cv_text,
-                {
-                    'cv_filename': cv_data.get('original_filename', 'Unknown')
-                }
+            # Compute deterministic rule-based rubric evaluation
+            contact_score, contact_details = self._evaluate_contact_info(cv_text, cv_data)
+            education_score, education_details = self._evaluate_education_section(cv_text)
+            skills_score, skills_details = self._evaluate_skills_section(cv_text, cv_data)
+            experience_score, experience_details = self._evaluate_experience_projects(cv_text)
+            ats_score, ats_details = self._evaluate_ats_structure(cv_text)
+            cert_score, cert_details = self._evaluate_certifications(cv_text, cv_data)
+
+            rule_based_score = int(max(0, min(100, round(
+                contact_score
+                + education_score
+                + skills_score
+                + experience_score
+                + ats_score
+                + cert_score
+            ))))
+
+            section_scores = {
+                'contact': {'score': contact_score, 'max_score': 15},
+                'education': {'score': education_score, 'max_score': 20},
+                'skills': {'score': skills_score, 'max_score': 20},
+                'experience_projects': {'score': experience_score, 'max_score': 20},
+                'ats_structure': {'score': ats_score, 'max_score': 20},
+                'certifications': {'score': cert_score, 'max_score': 5},
+            }
+
+            checklist = self._generate_section_checklist(
+                contact_details,
+                education_details,
+                skills_details,
+                experience_details,
+                ats_details,
+                cert_details,
+            )
+            missing_essentials = self._generate_missing_essentials(
+                contact_details,
+                education_details,
+                skills_details,
+                experience_details,
+                cert_details,
+            )
+            improvement_tips = self._generate_improvement_tips(missing_essentials)
+
+            rule_based_status = self._get_readiness_status(rule_based_score)
+            fallback_ai = self._build_rule_based_fallback_analysis(
+                rule_based_score=rule_based_score,
+                status=rule_based_status,
+                section_scores=section_scores,
+                contact=contact_details,
+                education=education_details,
+                skills=skills_details,
+                experience=experience_details,
+                ats=ats_details,
+                certifications=cert_details,
+                checklist=checklist,
+                missing_essentials=missing_essentials,
+                improvement_tips=improvement_tips,
             )
 
-            final_score = ai_analysis.get('ats_readiness_score')
-            if final_score is None:
-                final_score = 0
-            final_score = int(max(0, min(100, round(final_score))))
+            rule_based_context = {
+                'cv_filename': cv_data.get('original_filename', 'Unknown'),
+                'rule_based_score': rule_based_score,
+                'section_scores': section_scores,
+                'missing_essentials': missing_essentials,
+                'improvement_tips': improvement_tips,
+                'section_details': {
+                    'contact': contact_details,
+                    'education': education_details,
+                    'skills': skills_details,
+                    'experience_projects': experience_details,
+                    'ats_structure': ats_details,
+                    'certifications': cert_details,
+                },
+            }
 
-            if final_score < 50:
-                status = "Needs major improvement"
-            elif final_score < 75:
-                status = "Moderate readiness"
+            # AI-based deep compliance analysis enriched with rule-based context
+            try:
+                ai_service = OpenRouterCVService()
+                ai_analysis = ai_service.analyze_cv_compliance(
+                    cv_text,
+                    rule_based_context,
+                )
+                if not isinstance(ai_analysis, dict):
+                    ai_analysis = {'ai_available': False}
+            except Exception:
+                ai_analysis = {'ai_available': False}
+
+            raw_ai_score = ai_analysis.get('ats_readiness_score')
+            ai_available = bool(ai_analysis.get('ai_available'))
+            has_valid_ai_score = (
+                isinstance(raw_ai_score, (int, float))
+                and not isinstance(raw_ai_score, bool)
+            )
+
+            if ai_available and has_valid_ai_score:
+                final_score = int(max(0, min(100, round(raw_ai_score))))
+                score_source = 'ai'
+                merged_ai = dict(ai_analysis)
+                if not merged_ai.get('checklist'):
+                    merged_ai['checklist'] = checklist
+                if not merged_ai.get('critical_gaps') and missing_essentials:
+                    merged_ai['critical_gaps'] = list(missing_essentials)
+                if not merged_ai.get('recommended_actions') and fallback_ai['recommended_actions']:
+                    merged_ai['recommended_actions'] = fallback_ai['recommended_actions']
             else:
-                status = "High ATS readiness"
-            
+                final_score = rule_based_score
+                score_source = 'rule_based'
+                merged_ai = dict(fallback_ai)
+                if ai_available:
+                    # Preserve non-empty AI narrative fields even if score was missing
+                    merged_ai['ai_available'] = True
+                    for key in (
+                        'overall_assessment',
+                        'full_summary',
+                        'strengths',
+                        'critical_gaps',
+                        'checklist',
+                        'section_feedback',
+                        'ats_issues',
+                        'recommended_actions',
+                    ):
+                        value = ai_analysis.get(key)
+                        if value:
+                            merged_ai[key] = value
+                else:
+                    merged_ai['ai_available'] = False
+
+            status = self._get_readiness_status(final_score)
+
             return {
                 'success': True,
                 'compliance': {
                     'final_score': final_score,
+                    'rule_based_score': rule_based_score,
+                    'score_source': score_source,
                     'status': status,
-                    'ai_analysis': ai_analysis,
+                    'section_scores': section_scores,
+                    'checklist': checklist,
+                    'missing_essentials': missing_essentials,
+                    'improvement_tips': improvement_tips,
+                    'ai_analysis': merged_ai,
                     'analysis_timestamp': cv_data.get('upload_date'),
                     'cv_filename': cv_data.get('original_filename', 'Unknown')
                 }
             }
-            
+
         except Exception as e:
             return {
                 'success': False,
                 'error': f'CV compliance evaluation failed: {str(e)}'
             }
-    
+
+    @staticmethod
+    def _get_readiness_status(score):
+        """Map a 0-100 compliance score to a readiness status label."""
+        if score < 50:
+            return "Needs major improvement"
+        if score < 75:
+            return "Moderate readiness"
+        return "High ATS readiness"
+
+    def _build_rule_based_fallback_analysis(
+        self,
+        rule_based_score,
+        status,
+        section_scores,
+        contact,
+        education,
+        skills,
+        experience,
+        ats,
+        certifications,
+        checklist,
+        missing_essentials,
+        improvement_tips,
+    ):
+        """Format deterministic evaluation output to match the dashboard UI contract."""
+        strengths = []
+        if contact['core_score'] >= 13:
+            strengths.append("Complete core contact information detected (name, email, phone, location).")
+        elif contact['core_score'] >= 8:
+            strengths.append("Key contact details (such as name/email/phone) are present.")
+        if education['section_exists'] and education['degree_name'] and education['institution_name'] and education['year_duration']:
+            strengths.append("Education section includes degree, institution, and graduation timeline.")
+        if skills['minimum_skills']:
+            strengths.append(f"Skills section lists {skills['skills_count']} technical skills.")
+        if experience['experience_valid'] and experience['projects_valid']:
+            strengths.append("Both work experience and project sections are present with details.")
+        elif experience['experience_valid']:
+            strengths.append("Work experience section includes role, description, and duration.")
+        elif experience['projects_valid']:
+            strengths.append("Projects section includes project details and descriptions.")
+        if section_scores['ats_structure']['score'] >= 14:
+            strengths.append("CV structure is ATS-friendly with clear headings and formatting.")
+        if certifications.get('has_top_company_cert'):
+            strengths.append("Includes certification from a recognized provider.")
+
+        ats_issues = []
+        for dup in ats.get('duplicate_sections', []):
+            ats_issues.append(f"Duplicate section detected: {dup}")
+        ats_issues.extend(ats.get('flow_issues', []))
+        ats_issues.extend(ats.get('format_issues', []))
+
+        high_priority_categories = {'Contact Information', 'Education', 'Skills Section', 'Experience/Projects'}
+        low_priority_categories = {'Professional Presence (Optional)', 'Certifications (Bonus)'}
+        recommended_actions = []
+        for category, tips in improvement_tips.items():
+            if category in high_priority_categories:
+                priority = 'High'
+            elif category in low_priority_categories:
+                priority = 'Low'
+            else:
+                priority = 'Medium'
+            for tip in tips:
+                recommended_actions.append({
+                    'priority': priority,
+                    'action': tip,
+                    'why': f"Improves {category} compliance.",
+                })
+
+        section_feedback = {
+            'summary': f"Rule-based compliance score is {rule_based_score}/100 ({status}).",
+            'experience': (
+                "Work experience details detected."
+                if experience['experience_valid']
+                else "Add role title, duration, and achievement descriptions under Experience."
+            ),
+            'skills': (
+                f"{skills['skills_count']} skills detected in Skills section."
+                if skills['skills_count'] > 0
+                else "Add a dedicated Skills section with at least 5 relevant skills."
+            ),
+            'education': (
+                "Education includes degree, institution, and year."
+                if education['degree_name'] and education['institution_name'] and education['year_duration']
+                else "Include degree name, institution, and graduation year/duration."
+            ),
+            'projects': (
+                "Projects section contains structured project descriptions."
+                if experience['projects_valid']
+                else "Add academic or personal projects with brief descriptions and technologies."
+            ),
+            'ats_format': (
+                f"ATS structure scored {section_scores['ats_structure']['score']}/20 "
+                f"({ats.get('headings_count', 0)} headings, {ats.get('bullets_count', 0)} bullets)."
+            ),
+        }
+
+        full_summary = (
+            f"Deterministic rule-based evaluation scored this CV {rule_based_score}/100 ({status}): "
+            f"Contact {section_scores['contact']['score']}/15, "
+            f"Education {section_scores['education']['score']}/20, "
+            f"Skills {section_scores['skills']['score']}/20, "
+            f"Experience/Projects {section_scores['experience_projects']['score']}/20, "
+            f"ATS Structure {section_scores['ats_structure']['score']}/20, and "
+            f"Certifications {section_scores['certifications']['score']}/5."
+        )
+
+        return {
+            'ai_available': False,
+            'overall_assessment': (
+                f"Rule-based compliance score: {rule_based_score}/100 ({status}). "
+                "AI analysis was unavailable in this run."
+            ),
+            'full_summary': full_summary,
+            'ats_readiness_score': rule_based_score,
+            'strengths': strengths,
+            'critical_gaps': list(missing_essentials),
+            'checklist': checklist,
+            'section_feedback': section_feedback,
+            'ats_issues': ats_issues,
+            'recommended_actions': recommended_actions,
+        }
+
     def _get_cv_data(self, cv_upload_id):
-        """Get CV data from database"""
+        """Get CV data with the latest parsed snapshot from database"""
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+
         cursor.execute('''
             SELECT cu.*, pcd.raw_text as extracted_text, pcd.extracted_skills
             FROM cv_uploads cu
             LEFT JOIN parsed_cv_data pcd ON cu.id = pcd.cv_upload_id
             WHERE cu.id = ?
+            ORDER BY pcd.parsed_at DESC, pcd.id DESC
+            LIMIT 1
         ''', (cv_upload_id,))
-        
+
         cv_data = cursor.fetchone()
         conn.close()
-        
+
         if cv_data:
             return dict(cv_data)
         return None
