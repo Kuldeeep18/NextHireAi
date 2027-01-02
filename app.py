@@ -6,6 +6,7 @@ Production-grade Flask application with proper architecture
 from flask import Flask, render_template, session, redirect, url_for
 from flask_session import Session
 import os
+from cachelib.file import FileSystemCache
 import sqlite3
 import sys
 from contextlib import closing
@@ -119,7 +120,11 @@ def create_app(test_config=None):
     app.config['TESTING'] = bool(testing_enabled)
 
     # Session configuration - CRITICAL for OAuth state parameter
-    app.config['SESSION_TYPE'] = 'filesystem'  # Store sessions on filesystem
+    app.config['SESSION_TYPE'] = 'cachelib'  # Store sessions on cachelib
+    app.config["SESSION_CACHELIB"] = FileSystemCache(
+        cache_dir="flask_session",
+        threshold=500,
+    )
     app.config['SESSION_PERMANENT'] = True  # Make session permanent to persist across redirects
     app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=24)
     app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'  # Allow cookies on OAuth redirects
@@ -128,7 +133,6 @@ def create_app(test_config=None):
 
     app.config['SESSION_COOKIE_NAME'] = 'skillmatrix_session'  # Custom session cookie name
     app.config['SESSION_COOKIE_PATH'] = '/'  # Cookie available for all paths
-    app.config['SESSION_FILE_THRESHOLD'] = 500  # Max number of sessions to store
     app.config['SESSION_REFRESH_EACH_REQUEST'] = True  # Refresh session on each request
 
     # Upload configuration
