@@ -48,11 +48,26 @@
                                     <strong>Member Since:</strong>
                                 </div>
                                 <div class="col-sm-8">
-                                    {{ profile.member_since.split('T')[0] }}
+                                    {{ profile.member_since[:10] if profile.member_since else 'N/A' }}
+                                </div>
+                            </div>
+                            <div class="row mb-3">
+                                <div class="col-sm-4">
+                                    <strong>CVs Uploaded:</strong>
+                                </div>
+                                <div class="col-sm-8">
+                                    {{ profile.cv_count }}
                                 </div>
                             </div>
 
-
+                            <div class="row mb-3">
+                                <div class="col-sm-4">
+                                    <strong>Analyses:</strong>
+                                </div>
+                                <div class="col-sm-8">
+                                    {{ profile.analysis_count }}
+                                </div>
+                            </div>
                         </div>
                     </div>
 
