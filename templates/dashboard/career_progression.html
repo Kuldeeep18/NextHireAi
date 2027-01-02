@@ -310,9 +310,12 @@ function updateCurrentOpportunities(opportunities) {
     
     let html = '';
     opportunities.forEach(opportunity => {
-        const readinessClass = opportunity.estimated_readiness >= 80 ? 'success' : 
+        const available = opportunity.readiness_available !== false && typeof opportunity.estimated_readiness === 'number';
+        const readinessClass = !available ? 'secondary' :
+                              opportunity.estimated_readiness >= 80 ? 'success' :
                               opportunity.estimated_readiness >= 60 ? 'warning' : 'danger';
-        
+        const badgeText = available ? `${opportunity.estimated_readiness}%` : 'N/A';
+
         html += `
             <div class="border rounded p-3 mb-3">
                 <div class="d-flex justify-content-between align-items-start">
@@ -320,7 +323,7 @@ function updateCurrentOpportunities(opportunities) {
                         <h6 class="mb-1">${opportunity.role_name}</h6>
                         <small class="text-muted">${opportunity.role_category}</small>
                     </div>
-                    <span class="badge bg-${readinessClass}">${opportunity.estimated_readiness}%</span>
+                    <span class="badge bg-${readinessClass}">${badgeText}</span>
                 </div>
                 <p class="mb-0 mt-2">
                     <small class="text-muted">${opportunity.recommendation}</small>
@@ -328,22 +331,25 @@ function updateCurrentOpportunities(opportunities) {
             </div>
         `;
     });
-    
+
     container.innerHTML = html;
 }
 
 function updateNextLevelTargets(targets) {
     const container = document.getElementById('nextLevelTargets');
-    
+
     if (targets.length === 0) {
         container.innerHTML = '<p class="text-muted text-center">No next level targets identified.</p>';
         return;
     }
-    
+
     let html = '';
     targets.forEach(target => {
-        const readinessClass = target.estimated_readiness >= 60 ? 'warning' : 'danger';
-        
+        const available = target.readiness_available !== false && typeof target.estimated_readiness === 'number';
+        const readinessClass = !available ? 'secondary' :
+                              target.estimated_readiness >= 60 ? 'warning' : 'danger';
+        const badgeText = available ? `${target.estimated_readiness}%` : 'N/A';
+
         html += `
             <div class="border rounded p-3 mb-3">
                 <div class="d-flex justify-content-between align-items-start">
@@ -351,7 +357,7 @@ function updateNextLevelTargets(targets) {
                         <h6 class="mb-1">${target.role_name}</h6>
                         <small class="text-muted">${target.role_category}</small>
                     </div>
-                    <span class="badge bg-${readinessClass}">${target.estimated_readiness}%</span>
+                    <span class="badge bg-${readinessClass}">${badgeText}</span>
                 </div>
                 <p class="mb-1 mt-2">
                     <small class="text-info">

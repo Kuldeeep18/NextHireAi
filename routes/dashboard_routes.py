@@ -446,143 +446,377 @@ def get_skill_insights():
             'error': f'Failed to retrieve skill insights: {str(e)}'
         }), 500
 
+CAREER_LEVEL_THRESHOLDS = (
+    ('Junior', 0),
+    ('Mid', 2),
+    ('Senior', 5),
+    ('Lead', 8),
+    ('Principal', 10),
+)
+
+
+def _classify_career_level(experience_years):
+    """Classify current/next career level and years remaining using one threshold policy."""
+    try:
+        years = float(experience_years or 0)
+    except (TypeError, ValueError):
+        years = 0.0
+    years = max(0.0, years)
+
+    current_idx = 0
+    for idx, (_, min_years) in enumerate(CAREER_LEVEL_THRESHOLDS):
+        if years >= min_years:
+            current_idx = idx
+
+    current_level, _ = CAREER_LEVEL_THRESHOLDS[current_idx]
+    if current_idx + 1 < len(CAREER_LEVEL_THRESHOLDS):
+        next_level, next_min_years = CAREER_LEVEL_THRESHOLDS[current_idx + 1]
+        remaining = max(0.0, next_min_years - years)
+        years_required = int(remaining) if remaining.is_integer() else round(remaining, 1)
+    else:
+        next_level = None
+        years_required = 0
+
+    return current_level, next_level, years_required
+
+
+def _extract_normalized_user_skills(raw_extracted_skills):
+    """Extract lowercase normalized skill names from parsed_cv_data JSON."""
+    if not raw_extracted_skills:
+        return [], set()
+    try:
+        parsed = json.loads(raw_extracted_skills)
+    except (TypeError, ValueError):
+        return [], set()
+    if not isinstance(parsed, list):
+        return [], set()
+
+    raw_items = []
+    normalized = set()
+    for entry in parsed:
+        if isinstance(entry, dict):
+            name = entry.get('skill_name')
+        elif isinstance(entry, str):
+            name = entry
+        else:
+            name = None
+        if isinstance(name, str) and name.strip():
+            cleaned = name.strip()
+            raw_items.append(cleaned)
+            normalized.add(cleaned.lower())
+    return raw_items, normalized
+
+
+def _parse_skill_synonyms(raw_synonyms):
+    """Safely parse a taxonomy synonyms JSON array into lowercase strings."""
+    if not raw_synonyms:
+        return set()
+    try:
+        parsed = json.loads(raw_synonyms)
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(parsed, list):
+        return set()
+    return {item.strip().lower() for item in parsed if isinstance(item, str) and item.strip()}
+
+
+def _evaluate_role_readiness(role_row, requirements, user_skill_set, is_next_level=False, years_to_readiness=None):
+    """Compute a read-only, explainable readiness estimate from role taxonomy requirements."""
+    base = {
+        'role_id': role_row['id'],
+        'role_name': role_row['role_name'],
+        'role_category': role_row['role_category'],
+        'required_skills_count': len(requirements),
+    }
+    if is_next_level:
+        base['years_to_readiness'] = years_to_readiness
+
+    if not requirements:
+        return {
+            **base,
+            'readiness_available': False,
+            'estimated_readiness': None,
+            'skill_coverage_percentage': None,
+            'matched_skills': [],
+            'missing_skills': [],
+            'matched_skills_count': 0,
+            'missing_skills_count': 0,
+            'mandatory_skills_total': 0,
+            'mandatory_skills_met': 0,
+            'recommendation': 'Readiness unavailable: no role skill requirements configured',
+            'explanation': (
+                'Role-specific readiness cannot be estimated because no skill '
+                'requirements are defined for this role.'
+            ),
+        }
+
+    total_weight = 0.0
+    matched_weight = 0.0
+    matched_skills = []
+    missing_skills = []
+    mandatory_total = 0
+    mandatory_met = 0
+    mandatory_missing = []
+
+    for req in requirements:
+        skill_name = req['skill_name']
+        try:
+            weight = float(req['importance_weight'])
+        except (TypeError, ValueError):
+            weight = 1.0
+        if weight <= 0:
+            weight = 1.0
+
+        is_mandatory = bool(req['is_mandatory'])
+        candidates = {skill_name.strip().lower()} | _parse_skill_synonyms(req['synonyms'])
+        is_matched = bool(user_skill_set & candidates)
+
+        total_weight += weight
+        if is_mandatory:
+            mandatory_total += 1
+
+        if is_matched:
+            matched_weight += weight
+            matched_skills.append(skill_name)
+            if is_mandatory:
+                mandatory_met += 1
+        else:
+            missing_skills.append(skill_name)
+            if is_mandatory:
+                mandatory_missing.append(skill_name)
+
+    coverage = round((matched_weight / total_weight) * 100, 1) if total_weight > 0 else 0.0
+    readiness_score = int(round(coverage))
+
+    if readiness_score >= 80 and not mandatory_missing:
+        recommendation = (
+            'Strong skill foundation for next level'
+            if is_next_level
+            else 'Strong skill alignment — ready to apply'
+        )
+    elif mandatory_missing:
+        recommendation = f"Missing mandatory skills: {', '.join(mandatory_missing[:3])}"
+    elif missing_skills:
+        top_missing = ', '.join(missing_skills[:3])
+        recommendation = (
+            f'Focus on next-level skills: {top_missing}'
+            if is_next_level
+            else f'Build missing role skills: {top_missing}'
+        )
+    else:
+        recommendation = 'Good alignment with configured role requirements'
+
+    explanation = (
+        f'Matched {len(matched_skills)}/{len(requirements)} required skills '
+        f'({coverage}% weighted coverage) from role requirements.'
+    )
+    if mandatory_total > 0:
+        explanation += f' Mandatory skills met: {mandatory_met}/{mandatory_total}.'
+
+    return {
+        **base,
+        'readiness_available': True,
+        'estimated_readiness': readiness_score,
+        'skill_coverage_percentage': coverage,
+        'matched_skills': matched_skills,
+        'missing_skills': missing_skills,
+        'matched_skills_count': len(matched_skills),
+        'missing_skills_count': len(missing_skills),
+        'mandatory_skills_total': mandatory_total,
+        'mandatory_skills_met': mandatory_met,
+        'recommendation': recommendation,
+        'explanation': explanation,
+    }
+
+
+def _load_role_requirements_map(cursor, role_ids):
+    """Fetch job_role_skills + skills_taxonomy metadata keyed by job_role_id."""
+    if not role_ids:
+        return {}
+    placeholders = ','.join('?' for _ in role_ids)
+    cursor.execute(
+        f'''
+        SELECT jrs.job_role_id, jrs.importance_weight, jrs.is_mandatory,
+               st.skill_name, st.synonyms
+        FROM job_role_skills jrs
+        JOIN skills_taxonomy st ON jrs.skill_id = st.id
+        WHERE jrs.job_role_id IN ({placeholders})
+        ORDER BY jrs.importance_weight DESC, st.skill_name ASC
+        ''',
+        tuple(role_ids),
+    )
+    req_map = {role_id: [] for role_id in role_ids}
+    for row in cursor.fetchall():
+        req_map.setdefault(row['job_role_id'], []).append(row)
+    return req_map
+
+
+def _sort_role_readiness(entries):
+    """Sort available roles by readiness descending, then unavailable roles alphabetically."""
+    return sorted(
+        entries,
+        key=lambda item: (
+            0 if item['readiness_available'] else 1,
+            -(item['estimated_readiness'] or 0),
+            item['role_name'],
+        ),
+    )
+
+
 @dashboard_bp.route('/career-progression-data')
 @require_auth
 def get_career_progression():
-    """Get career progression analysis and recommendations"""
+    """Get read-only career progression analysis and role-specific readiness estimates."""
+    conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+
         user_id = session['user_id']
-        
-        # Get user's current profile
+
+        # Get user's latest parsed profile for their active CV (owner-scoped, read-only)
         cursor.execute('''
             SELECT pcd.experience_years, pcd.education_level, pcd.extracted_skills
             FROM parsed_cv_data pcd
             JOIN cv_uploads cu ON pcd.cv_upload_id = cu.id
             WHERE cu.user_id = ? AND cu.is_active = 1
-            ORDER BY pcd.parsed_at DESC
+            ORDER BY pcd.parsed_at DESC, pcd.id DESC
             LIMIT 1
         ''', (user_id,))
-        
+
         user_profile = cursor.fetchone()
-        
+
         if not user_profile:
             return jsonify({
                 'success': False,
                 'error': 'No active CV found'
             }), 404
-        
-        experience_years = user_profile['experience_years'] or 0
-        user_skills = json.loads(user_profile['extracted_skills']) if user_profile['extracted_skills'] else []
-        
-        # Determine current career level
-        if experience_years < 2:
-            current_level = 'Junior'
-            next_level = 'Mid'
-        elif experience_years < 5:
-            current_level = 'Mid'
-            next_level = 'Senior'
-        elif experience_years < 10:
-            current_level = 'Senior'
-            next_level = 'Lead'
-        else:
-            current_level = 'Lead'
-            next_level = 'Principal'
-        
-        # Get role recommendations for current level
+
+        raw_years = user_profile['experience_years']
+        try:
+            experience_years = max(0.0, float(raw_years)) if raw_years is not None else 0.0
+        except (TypeError, ValueError):
+            experience_years = 0.0
+        if experience_years.is_integer():
+            experience_years = int(experience_years)
+
+        user_skill_names, user_skill_set = _extract_normalized_user_skills(
+            user_profile['extracted_skills']
+        )
+
+        # Determine career levels using one consistent threshold policy
+        current_level, next_level, years_required = _classify_career_level(experience_years)
+
+        # Get role rows for current level
         cursor.execute('''
-            SELECT jr.*, COUNT(jrs.skill_id) as required_skills_count
+            SELECT jr.*
             FROM job_roles jr
-            LEFT JOIN job_role_skills jrs ON jr.id = jrs.job_role_id
             WHERE jr.experience_level = ?
-            GROUP BY jr.id
             ORDER BY jr.role_name
         ''', (current_level,))
-        
         current_level_roles = cursor.fetchall()
-        
-        # Get role recommendations for next level
-        cursor.execute('''
-            SELECT jr.*, COUNT(jrs.skill_id) as required_skills_count
-            FROM job_roles jr
-            LEFT JOIN job_role_skills jrs ON jr.id = jrs.job_role_id
-            WHERE jr.experience_level = ?
-            GROUP BY jr.id
-            ORDER BY jr.role_name
-        ''', (next_level,))
-        
-        next_level_roles = cursor.fetchall()
-        
-        # Analyze readiness for each role
-        analysis_service = AnalysisService()
-        
-        current_role_readiness = []
-        for role in current_level_roles:
-            # This would ideally use the actual analysis service
-            # For now, we'll provide a simplified analysis
-            current_role_readiness.append({
-                'role_id': role['id'],
-                'role_name': role['role_name'],
-                'role_category': role['role_category'],
-                'required_skills_count': role['required_skills_count'],
-                'estimated_readiness': min(100, 60 + (len(user_skills) * 2)),  # Simplified calculation
-                'recommendation': 'Ready to apply' if len(user_skills) > 10 else 'Build more skills'
-            })
-        
-        next_role_readiness = []
-        for role in next_level_roles:
-            next_role_readiness.append({
-                'role_id': role['id'],
-                'role_name': role['role_name'],
-                'role_category': role['role_category'],
-                'required_skills_count': role['required_skills_count'],
-                'estimated_readiness': min(100, 40 + (len(user_skills) * 1.5)),  # Simplified calculation
-                'years_to_readiness': max(1, (next_level == 'Mid' and 2 - experience_years) or 
-                                           (next_level == 'Senior' and 5 - experience_years) or 
-                                           (next_level == 'Lead' and 8 - experience_years) or 2),
-                'recommendation': 'Focus on skill development'
-            })
-        
-        # Generate career progression plan
+
+        # Get role rows for next level (if any)
+        next_level_roles = []
+        if next_level is not None:
+            cursor.execute('''
+                SELECT jr.*
+                FROM job_roles jr
+                WHERE jr.experience_level = ?
+                ORDER BY jr.role_name
+            ''', (next_level,))
+            next_level_roles = cursor.fetchall()
+
+        all_role_ids = [r['id'] for r in current_level_roles] + [r['id'] for r in next_level_roles]
+        req_map = _load_role_requirements_map(cursor, all_role_ids)
+
+        current_role_readiness = _sort_role_readiness([
+            _evaluate_role_readiness(
+                role,
+                req_map.get(role['id'], []),
+                user_skill_set,
+                is_next_level=False,
+            )
+            for role in current_level_roles
+        ])
+
+        next_role_readiness = _sort_role_readiness([
+            _evaluate_role_readiness(
+                role,
+                req_map.get(role['id'], []),
+                user_skill_set,
+                is_next_level=True,
+                years_to_readiness=years_required,
+            )
+            for role in next_level_roles
+        ])
+
+        available_next = [r for r in next_role_readiness if r['readiness_available']]
+        skill_gap_estimate = (
+            min(r['missing_skills_count'] for r in available_next)
+            if available_next
+            else None
+        )
+
+        # Build grounded recommendations from missing required skills when available
+        recommendations = []
+        top_missing = []
+        for entry in current_role_readiness + next_role_readiness:
+            if entry['readiness_available']:
+                for skill in entry['missing_skills']:
+                    if skill not in top_missing:
+                        top_missing.append(skill)
+        if top_missing:
+            recommendations.append(
+                f"Prioritize missing role requirements: {', '.join(top_missing[:5])}"
+            )
+        if next_level is not None and not available_next:
+            recommendations.append(
+                f"Role requirements are not yet configured for {next_level} roles; readiness cannot be estimated."
+            )
+        elif not current_role_readiness or not any(r['readiness_available'] for r in current_role_readiness):
+            recommendations.append(
+                f"Role requirements are not yet configured for {current_level} roles; readiness cannot be estimated."
+            )
+        recommendations.extend([
+            'Focus on building expertise in your strongest skill areas',
+            'Gain experience with leadership and mentoring if targeting senior or lead roles',
+            'Consider obtaining relevant certifications and building portfolio projects',
+        ])
+
         progression_plan = {
             'current_status': {
                 'level': current_level,
                 'experience_years': experience_years,
-                'skill_count': len(user_skills),
-                'education_level': user_profile['education_level']
+                'skill_count': len(user_skill_names),
+                'education_level': user_profile['education_level'],
             },
             'next_level': {
                 'level': next_level,
-                'years_required': max(0, (2 if next_level == 'Mid' else 
-                                        5 if next_level == 'Senior' else 
-                                        8 if next_level == 'Lead' else 10) - experience_years),
-                'skill_gap_estimate': max(0, 15 - len(user_skills))  # Simplified
+                'years_required': years_required,
+                'skill_gap_estimate': skill_gap_estimate,
+            },
+            'level_thresholds': {
+                level: min_years for level, min_years in CAREER_LEVEL_THRESHOLDS
             },
             'current_level_opportunities': current_role_readiness,
             'next_level_targets': next_role_readiness,
-            'development_recommendations': [
-                'Focus on building expertise in your strongest skill areas',
-                'Gain experience with leadership and mentoring if targeting senior roles',
-                'Consider obtaining relevant certifications',
-                'Build a portfolio of significant projects',
-                'Develop soft skills like communication and project management'
-            ]
+            'development_recommendations': recommendations,
         }
-        
-        conn.close()
-        
+
         return jsonify({
             'success': True,
             'career_progression': progression_plan
         })
-    
+
     except Exception as e:
         return jsonify({
             'success': False,
             'error': f'Failed to retrieve career progression: {str(e)}'
         }), 500
+    finally:
+        if conn is not None:
+            conn.close()
 
 @dashboard_bp.route('/skill-insights')
 @require_auth
