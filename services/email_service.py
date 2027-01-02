@@ -7,6 +7,9 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import os
 from datetime import datetime
+from dotenv import load_dotenv
+
+load_dotenv()
 
 def send_email(to_email, subject, body_html, body_text=None):
     """
@@ -45,7 +48,8 @@ def send_email(to_email, subject, body_html, body_text=None):
         msg.attach(part2)
         
         # Connect to Gmail SMTP server
-        server = smtplib.SMTP('smtp.gmail.com', 587)
+        timeout_smtp = int(os.environ.get('SMTP_REQUEST_TIMEOUT', '10')) # Default to 10 seconds if not set
+        server = smtplib.SMTP('smtp.gmail.com', 587, timeout=timeout_smtp)
         server.starttls()
         
         # Login

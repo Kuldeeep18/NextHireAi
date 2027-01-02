@@ -142,6 +142,9 @@ def create_app(test_config=None):
     app.config['GOOGLE_REDIRECT_URI_FALLBACK'] = os.environ.get('GOOGLE_REDIRECT_URI_FALLBACK', 'http://localhost:5000/auth/google/callback')
     app.config['GOOGLE_DISCOVERY_URL'] = 'https://accounts.google.com/.well-known/openid-configuration'
 
+    # Configurable timeout for OAuth token requests (in seconds)
+    app.config['OAUTH_REQUEST_TIMEOUT'] = int(os.environ.get('OAUTH_REQUEST_TIMEOUT', '10'))  # Default to 10 seconds if not set
+
     # Initialize session BEFORE registering blueprints
     Session(app)
 
