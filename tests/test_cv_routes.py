@@ -1,10 +1,106 @@
+import pytest
 import io
 import sqlite3
-import pytest
+
 import services.openrouter_cv_service as openrouter_cv_service
 import routes.cv_routes as cv_routes
 from app import create_app  # adjust import if your app factory/instance lives elsewhere
 from services.cv_parser_service import CVParserService
+from pathlib import Path
+from pypdf import PdfWriter
+import docx
+
+from services.cv_parser_service import CVParserService
+
+
+def _create_pdf_file(path: Path, blank: bool = True) -> Path:
+    """Create a real PDF file on disk using pypdf."""
+    writer = PdfWriter()
+    if blank:
+        writer.add_blank_page(width=200, height=200)
+    with open(path, "wb") as f:
+        writer.write(f)
+    return path
+
+
+def _create_docx_file(path: Path, lines: list[str]) -> Path:
+    """Create a real DOCX file on disk using python-docx."""
+    document = docx.Document()
+    for line in lines:
+        document.add_paragraph(line)
+    document.save(path)
+    return path
+
+
+def test_extract_text_from_pdf_valid_no_name_error(tmp_path: Path):
+    """Ensure extract_text_from_pdf iterates pdf_reader.pages without NameError."""
+    pdf_path = _create_pdf_file(tmp_path / "sample.pdf", blank=True)
+    service = CVParserService()
+
+    result = service.extract_text_from_pdf(str(pdf_path))
+    assert isinstance(result, str)
+
+
+def test_extract_text_from_file_pdf_dispatches_to_pdf_extractor(tmp_path: Path):
+    """Ensure .pdf extension routes through extract_text_from_pdf."""
+    pdf_path = _create_pdf_file(tmp_path / "resume.pdf", blank=True)
+    service = CVParserService()
+
+    result = service.extract_text_from_file(str(pdf_path))
+    assert isinstance(result, str)
+
+
+def test_extract_text_from_pdf_invalid_file_raises(tmp_path: Path):
+    """Ensure corrupt/non-PDF bytes raise an exception cleanly."""
+    bad_pdf = tmp_path / "corrupt.pdf"
+    bad_pdf.write_bytes(b"not a valid pdf file")
+    service = CVParserService()
+
+    with pytest.raises(Exception, match="Error extracting text from PDF"):
+        service.extract_text_from_pdf(str(bad_pdf))
+
+
+def test_extract_text_from_file_docx(tmp_path: Path):
+    """Ensure .docx files extract paragraph text accurately."""
+    docx_path = _create_docx_file(
+        tmp_path / "resume.docx",
+        ["Sanchleen Kaur", "Python and Flask developer"],
+    )
+    service = CVParserService()
+
+    result = service.extract_text_from_file(str(docx_path))
+    assert "Sanchleen Kaur" in result
+    assert "Python and Flask developer" in result
+
+
+def test_extract_text_from_file_txt(tmp_path: Path):
+    """Ensure .txt files are read and stripped."""
+    txt_path = tmp_path / "resume.txt"
+    txt_path.write_text("  Backend Developer with Python  \n", encoding="utf-8")
+    service = CVParserService()
+
+    result = service.extract_text_from_file(str(txt_path))
+    assert result == "Backend Developer with Python"
+
+
+def test_extract_text_from_file_legacy_doc_rejected(tmp_path: Path):
+    """Ensure legacy .doc files raise a clear unsupported error."""
+    doc_path = tmp_path / "resume.doc"
+    doc_path.write_bytes(b"legacy doc content")
+    service = CVParserService()
+
+    with pytest.raises(Exception, match="Legacy \\.doc files are not supported"):
+        service.extract_text_from_file(str(doc_path))
+
+
+def test_extract_text_from_file_unsupported_extension_rejected(tmp_path: Path):
+    """Ensure unknown file extensions raise an unsupported format error."""
+    exe_path = tmp_path / "malware.exe"
+    exe_path.write_bytes(b"MZ")
+    service = CVParserService()
+
+    with pytest.raises(Exception, match="Unsupported file format: exe"):
+        service.extract_text_from_file(str(exe_path))
 
 
 class _FakeRow(dict):

@@ -25,31 +25,6 @@ def allowed_file(filename):
         return False
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
-def read_file_in_chunks(file_storage, max_bytes=MAX_FILE_SIZE, chunk_size=CHUNK_SIZE):
-    """Read upload stream in chunks up to max_bytes + 1 to detect oversized files early."""
-    stream=getattr(file_storage, 'stream', file_storage)
-    if hasattr(stream,'seek'):
-        try:
-            stream.seek(0)
-        except (OSError,ValueError):
-            pass
-    chunks=[]
-    total_bytes=0
-    while True:
-        chunk=stream.read(chunk_size)
-        if not chunk:
-            break
-        total_bytes+=len(chunk)
-        if total_bytes>max_bytes:
-            return None,total_bytes
-        chunks.append(chunk)
-    if hasattr(stream,'seek'):
-        try:
-            stream.seek(0)
-        except (OSError,ValueError):
-            pass
-    return b''.join(chunks),total_bytes
-
 
 def get_file_size(file):
     """Return stream size in bytes when seekable, resetting position afterward."""
@@ -63,10 +38,9 @@ def get_file_size(file):
             return size
         except (OSError,ValueError):
             pass
-    data,total_bytes=read_file_in_chunks(file,max_bytes=MAX_FILE_SIZE,chunk_size=CHUNK_SIZE)
-    return total_bytes if data is None else len(data)
+    return None # Size unknown if not seekable
 def save_upload(file, file_path, max_bytes=MAX_FILE_SIZE, chunk_size=CHUNK_SIZE):
-    """Save uploaded file to disk in chunks, ensuring it doesn't exceed max_bytes."""
+    """Save uploaded file to disk in chunks in a single bounded pass, ensuring it doesn't exceed max_bytes."""
     stream=getattr(file,'stream',file)
     if hasattr(stream,'seek'):
         try:
@@ -146,20 +120,7 @@ def upload_cv():
                 'error': 'Invalid file type. Please upload PDF or DOCX files only.'
             }), 400
         
-        # Check stream size in chunks to prevet memory exhaustion
-        file_bytes, file_size = read_file_in_chunks(file, max_bytes=MAX_FILE_SIZE)
-        if file_bytes is None:
-            return jsonify({
-                'success': False,
-                'error': f'File too large. Maximum size is {MAX_FILE_SIZE // (1024*1024)}MB.'
-            }), 413
-        
-        if file_size == 0:
-            return jsonify({
-                'success': False,
-                'error': 'File is empty'
-            }), 400
-        
+
         # Generate unique filename
         original_filename = secure_filename(file.filename)
         file_extension = original_filename.rsplit('.', 1)[1].lower()
@@ -309,11 +270,11 @@ def list_cvs():
             'cvs': cv_list
         })
     
-    except Exception as e:
+    except Exception:
         return jsonify({
             'success': False,
-            'error': f'Failed to retrieve CVs: {str(e)}'
-        }), 400
+            'error': 'Failed to retrieve CVs'
+        }), 500
 
 @cv_bp.route('/details/<int:cv_id>')
 @require_auth
@@ -390,11 +351,11 @@ def cv_details(cv_id):
             'analysis_history': analysis_history
         })
     
-    except Exception as e:
+    except Exception:
         return jsonify({
             'success': False,
-            'error': f'Failed to retrieve CV details: {str(e)}'
-        }), 400
+            'error': 'Failed to retrieve CV details'
+        }), 500
 
 @cv_bp.route('/activate/<int:cv_id>', methods=['POST'])
 @require_auth
@@ -428,8 +389,8 @@ def activate_cv(cv_id):
         cursor.execute('''
             UPDATE cv_uploads 
             SET is_active = 1 
-            WHERE id = ?
-        ''', (cv_id,))
+            WHERE id = ? AND user_id = ?
+        ''', (cv_id, session['user_id']))
         
         conn.commit()
         conn.close()
@@ -439,11 +400,11 @@ def activate_cv(cv_id):
             'message': 'CV activated successfully'
         })
     
-    except Exception as e:
+    except Exception:
         return jsonify({
             'success': False,
-            'error': f'Failed to activate CV: {str(e)}'
-        }), 400
+            'error': 'Failed to activate CV'
+        }), 500
 
 @cv_bp.route('/delete/<int:cv_id>', methods=['DELETE'])
 @require_auth
@@ -488,11 +449,11 @@ def delete_cv(cv_id):
             'message': 'CV deleted successfully'
         })
     
-    except Exception as e:
+    except Exception:
         return jsonify({
             'success': False,
-            'error': f'Failed to delete CV: {str(e)}'
-        }), 400
+            'error': 'Failed to delete CV'
+        }), 500
 
 @cv_bp.route('/reparse/<int:cv_id>', methods=['POST'])
 @require_auth
@@ -553,11 +514,11 @@ def reparse_cv(cv_id):
             }
         })
     
-    except Exception as e:
+    except Exception:
         return jsonify({
             'success': False,
-            'error': f'Failed to reparse CV: {str(e)}'
-        }), 400
+            'error': 'Failed to reparse CV'
+        }), 500
 
 @cv_bp.route('/active')
 @require_auth
@@ -599,11 +560,11 @@ def get_active_cv():
             }
         })
     
-    except Exception as e:
+    except Exception:
         return jsonify({
             'success': False,
-            'error': f'Failed to retrieve active CV: {str(e)}'
-        }), 400
+            'error': 'Failed to retrieve active CV'
+        }), 500
 
 
 @cv_bp.route('/maker')
@@ -635,10 +596,10 @@ def ai_generate():
         if result:
             return jsonify({'success': True, 'data': result})
 
-        return jsonify({'success': False, 'error': 'AI returned an invalid response'}),400
+        return jsonify({'success': False, 'error': 'AI returned an invalid response'}), 500
 
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception:
+        return jsonify({'success': False, 'error': 'Failed to generate AI content'}), 500
 
 
 def _build_cv_section_prompt(section, ctx):

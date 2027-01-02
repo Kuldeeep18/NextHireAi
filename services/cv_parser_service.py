@@ -25,8 +25,8 @@ class CVParserService:
             text = ""
             with open(file_path, 'rb') as file:
                 pdf_reader = PdfReader(file)
-                for page in   reader.pages:
-                    text += page.extract_text() + "\n"
+                for page in pdf_reader.pages:
+                    text += (page.extract_text() or '') + "\n"
             return text.strip()
         except Exception as e:
             raise Exception(f"Error extracting text from PDF: {str(e)}")

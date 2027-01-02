@@ -6,8 +6,12 @@ Production-grade Flask application with proper architecture
 from flask import Flask, render_template, session, redirect, url_for
 from flask_session import Session
 import os
-from datetime import timedelta
 from cachelib.file import FileSystemCache
+import sqlite3
+import sys
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 # Load environment variables from .env file
 from dotenv import load_dotenv
@@ -47,7 +51,6 @@ def create_app():
     app.config['SESSION_COOKIE_HTTPONLY'] = True  # Prevent XSS attacks
     app.config['SESSION_COOKIE_NAME'] = 'skillmatrix_session'  # Custom session cookie name
     app.config['SESSION_COOKIE_PATH'] = '/'  # Cookie available for all paths
-    app.config['SESSION_FILE_THRESHOLD'] = 500  # Max number of sessions to store
     app.config['SESSION_REFRESH_EACH_REQUEST'] = True  # Refresh session on each request
     
     # Upload configuration
