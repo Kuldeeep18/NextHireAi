@@ -114,6 +114,45 @@ python app.py
 http://localhost:5000
 ```
 
+### macOS/Linux Setup
+
+1. Create and activate a virtual environment.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+2. Install dependencies.
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+3. Configure environment variables.
+
+```bash
+cp .env.example .env
+```
+
+4. Initialize and seed the database.
+
+```bash
+python init_db.py
+```
+
+5. Start the application.
+
+```bash
+python app.py
+```
+
+6. Open the application in your browser.
+
+```text
+http://localhost:5000
+```
+
 ## Environment Variables
 
 Set these in `.env`.
@@ -249,6 +288,7 @@ Schema is created in `data/database.py` and includes tables for:
 - companies
 - company_skill_preferences
 - cv_analysis_results
+- interview_sessions (live interviews, kept for 24 hours after the last activity, at most 20 per user)
 
 Initial seed data includes:
 

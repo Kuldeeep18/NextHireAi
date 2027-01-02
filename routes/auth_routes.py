@@ -359,10 +359,7 @@ def google_login():
     # CRITICAL: Mark session as modified to ensure it's saved before redirect
     session.modified = True
     
-    # Debug logging
-    print(f"[DEBUG] Generated state: {state}")
-    print(f"[DEBUG] Session keys after setting: {list(session.keys())}")
-    print(f"[DEBUG] Session modified: {session.modified}")
+    current_app.logger.info("Google OAuth login started")
     
     # Build authorization URL using configured redirect URI.
     redirect_uri = resolve_google_redirect_uri()
@@ -396,39 +393,28 @@ def google_callback():
     CRITICAL: This route validates the state parameter from session
     """
     try:
-        # Get state from callback URL
+        # Consume OAuth CSRF state token once from session before validation
         callback_state = request.args.get('state')
-        
-        # Get state from session
-        session_state = session.get('oauth_state')
-        
-        # Debug logging (remove in production)
-        print(f"[DEBUG] Callback state: {callback_state}")
-        print(f"[DEBUG] Session state: {session_state}")
-        print(f"[DEBUG] Session keys: {list(session.keys())}")
-        print(f"[DEBUG] Session ID: {session.sid if hasattr(session, 'sid') else 'N/A'}")
-        
+        session_state = session.pop('oauth_state', None)
+
+        current_app.logger.info("Google OAuth callback received")
+
         # Verify state token (CSRF protection)
-        if not callback_state:
+        if not isinstance(callback_state, str) or not callback_state:
             flash('Missing state parameter. Please try again.', 'error')
             return redirect(url_for('auth.login'))
-        
-        if not session_state:
-            # Session expired or lost - this is the issue you're seeing
-            # Instead of failing, we can be more lenient for development
-            print("[WARNING] Session state not found - session may have expired during OAuth redirect")
-            
-            # For now, we'll allow it to continue but log the issue
-            # In production, you might want to fail here for security
-            # Uncomment the next two lines to enforce strict state validation:
-            # flash('Session expired. Please try logging in again.', 'error')
-            # return redirect(url_for('auth.login'))
-        elif callback_state != session_state:
+
+        if not isinstance(session_state, str) or not session_state:
+            current_app.logger.warning("OAuth session state was missing during callback")
+            flash('Session expired or invalid state. Please try logging in again.', 'error')
+            return redirect(url_for('auth.login'))
+
+        if not secrets.compare_digest(
+            session_state.encode('utf-8'),
+            callback_state.encode('utf-8'),
+        ):
             flash('Invalid state parameter. Please try again.', 'error')
             return redirect(url_for('auth.login'))
-        
-        # State is valid (or we're being lenient) - clear it from session
-        session.pop('oauth_state', None)
         
         # Check for errors from Google
         error = request.args.get('error')
@@ -461,7 +447,7 @@ def google_callback():
         token_response = requests.post(token_url, data=token_data)
         
         if token_response.status_code != 200:
-            print(f"[ERROR] Token exchange failed: {token_response.text}")
+            current_app.logger.error("Google OAuth token exchange failed")
             flash('Failed to obtain access token', 'error')
             return redirect(url_for('auth.login'))
         
@@ -636,78 +622,6 @@ def google_config():
     })
 
 
-@auth_bp.route('/debug/session-info')
-def debug_session_info():
-    """
-    Debug endpoint to check session configuration
-    REMOVE IN PRODUCTION
-    """
-    import os
-    session_dir = 'flask_session'
-    session_files = []
-    
-    if os.path.exists(session_dir):
-        session_files = os.listdir(session_dir)
-    
-    return jsonify({
-        'session_keys': list(session.keys()),
-        'session_modified': session.modified,
-        'session_permanent': session.permanent,
-        'session_files_count': len(session_files),
-        'config': {
-            'SESSION_TYPE': current_app.config.get('SESSION_TYPE'),
-            'SESSION_PERMANENT': current_app.config.get('SESSION_PERMANENT'),
-            'SESSION_COOKIE_SAMESITE': current_app.config.get('SESSION_COOKIE_SAMESITE'),
-            'SESSION_COOKIE_NAME': current_app.config.get('SESSION_COOKIE_NAME'),
-        }
-    })
-
-
-@auth_bp.route('/test/set-session', methods=['POST'])
-def test_set_session():
-    """Test route to set session data"""
-    import secrets
-    test_value = secrets.token_urlsafe(16)
-    session['test_key'] = test_value
-    session.modified = True
-    
-    return jsonify({
-        'success': True,
-        'test_value': test_value,
-        'session_keys': list(session.keys())
-    })
-
-
-@auth_bp.route('/test/check-session')
-def test_check_session():
-    """Test route to check session data"""
-    test_value = session.get('test_key')
-    
-    return jsonify({
-        'success': bool(test_value),
-        'test_value': test_value,
-        'session_keys': list(session.keys()),
-        'message': 'Session persisted!' if test_value else 'Session lost!'
-    })
-
-
-@auth_bp.route('/test/clear-session', methods=['POST'])
-def test_clear_session():
-    """Test route to clear session"""
-    session.clear()
-    
-    return jsonify({
-        'success': True,
-        'message': 'Session cleared'
-    })
-
-
-@auth_bp.route('/oauth-test')
-def oauth_test_page():
-    """OAuth diagnostic test page"""
-    return render_template('auth/oauth_test.html')
-
-
 # ============================================================================
 # FORGOT PASSWORD - OTP-BASED PASSWORD RESET
 # ============================================================================
@@ -795,7 +709,7 @@ def forgot_password():
         
         if not success:
             # Log error but still return success to user
-            print(f"Failed to send OTP email: {error}")
+            current_app.logger.error("Failed to send OTP email")
         
         # Return success message
         return jsonify({
@@ -1027,54 +941,6 @@ def reset_password():
             'success': False,
             'error': 'An error occurred. Please try again.'
         }), 500
-
-
-@auth_bp.route('/check-otp-status', methods=['POST'])
-def check_otp_status():
-    """
-    Check OTP status for debugging (development only)
-    """
-    try:
-        data = request.get_json() if request.is_json else request.form
-        email = data.get('email', '').strip().lower()
-        
-        if not email:
-            return jsonify({'success': False, 'error': 'Email required'}), 400
-        
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        
-        cursor.execute('''
-            SELECT id, created_at, expires_at, attempt_count, is_used,
-                   CASE WHEN datetime('now') > expires_at THEN 1 ELSE 0 END as is_expired
-            FROM password_reset_otp
-            WHERE email = ?
-            ORDER BY created_at DESC
-            LIMIT 1
-        ''', (email,))
-        
-        otp_record = cursor.fetchone()
-        conn.close()
-        
-        if not otp_record:
-            return jsonify({
-                'success': True,
-                'status': 'No OTP found for this email'
-            })
-        
-        return jsonify({
-            'success': True,
-            'status': {
-                'created_at': otp_record['created_at'],
-                'expires_at': otp_record['expires_at'],
-                'is_expired': bool(otp_record['is_expired']),
-                'attempt_count': otp_record['attempt_count'],
-                'is_used': bool(otp_record['is_used']),
-                'remaining_attempts': max(0, 3 - otp_record['attempt_count'])
-            }
-        })
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
 
 
 @auth_bp.route('/resend-otp', methods=['POST'])

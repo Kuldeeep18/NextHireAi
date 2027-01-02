@@ -294,7 +294,7 @@ def test_concurrent_check_and_hit_has_no_race(tmp_path, use_memory):
 
 @pytest.fixture()
 def test_app(tmp_path, monkeypatch):
-    monkeypatch.setattr(app_module, 'init_db', lambda: None)
+    monkeypatch.setattr(app_module.database, 'init_db', lambda: None)
     db_path = tmp_path / 'app_rate_limits.sqlite3'
     config = {
         'TESTING': True,
@@ -323,7 +323,7 @@ def _login_session(client, user_id: int = 1):
 
 
 def test_create_app_rejects_invalid_rate_limit_spec(tmp_path, monkeypatch):
-    monkeypatch.setattr(app_module, 'init_db', lambda: None)
+    monkeypatch.setattr(app_module.database, 'init_db', lambda: None)
     with pytest.raises(ValueError):
         app_module.create_app(
             {
@@ -510,17 +510,17 @@ def test_cv_endpoints_limit_per_user_and_unauth_does_not_consume(test_app):
 
 
 @pytest.mark.parametrize(
-    ('endpoint', 'config_key', 'payload', 'is_multipart'),
+    ('endpoint', 'config_key', 'payload', 'is_multipart', 'expected_status'),
     [
-        ('/interview-prep/generate', 'RATE_LIMIT_INTERVIEW_GENERATE_USER', {'role': ''}, False),
-        ('/interview-prep/live/start', 'RATE_LIMIT_INTERVIEW_LIVE_START_USER', {'role': ''}, False),
-        ('/interview-prep/live/answer', 'RATE_LIMIT_INTERVIEW_LIVE_ANSWER_USER', {'session_id': '', 'answer': ''}, False),
-        ('/interview-prep/live/interact', 'RATE_LIMIT_INTERVIEW_LIVE_INTERACT_USER', {'session_id': '', 'message': ''}, False),
-        ('/interview-prep/live/finish', 'RATE_LIMIT_INTERVIEW_LIVE_FINISH_USER', {'session_id': ''}, False),
-        ('/interview-prep/live/transcribe', 'RATE_LIMIT_INTERVIEW_TRANSCRIBE_USER', {'audio': (io.BytesIO(b''), 'empty.webm')}, True),
+        ('/interview-prep/generate', 'RATE_LIMIT_INTERVIEW_GENERATE_USER', {'role': ''}, False, 400),
+        ('/interview-prep/live/start', 'RATE_LIMIT_INTERVIEW_LIVE_START_USER', {'role': ''}, False, 400),
+        ('/interview-prep/live/answer', 'RATE_LIMIT_INTERVIEW_LIVE_ANSWER_USER', {'session_id': '', 'answer': ''}, False, 400),
+        ('/interview-prep/live/interact', 'RATE_LIMIT_INTERVIEW_LIVE_INTERACT_USER', {'session_id': '', 'message': ''}, False, 400),
+        ('/interview-prep/live/finish', 'RATE_LIMIT_INTERVIEW_LIVE_FINISH_USER', {'session_id': ''}, False, 404),
+        ('/interview-prep/live/transcribe', 'RATE_LIMIT_INTERVIEW_TRANSCRIBE_USER', {'audio': (io.BytesIO(b''), 'empty.webm')}, True, 400),
     ],
 )
-def test_interview_prep_ai_and_audio_endpoints_rate_limited(test_app, endpoint, config_key, payload, is_multipart):
+def test_interview_prep_ai_and_audio_endpoints_rate_limited(test_app, endpoint, config_key, payload, is_multipart, expected_status):
     test_app.config[config_key] = '1/60s'
     client = test_app.test_client()
     _login_session(client, user_id=7)
@@ -536,7 +536,7 @@ def test_interview_prep_ai_and_audio_endpoints_rate_limited(test_app, endpoint, 
         first = client.post(endpoint, json=payload)
         second = client.post(endpoint, json=payload)
 
-    assert first.status_code == 400
+    assert first.status_code == expected_status
     assert second.status_code == 429
     assert int(second.headers['Retry-After']) == 60
 

@@ -76,9 +76,6 @@ def send_otp_email(to_email, otp):
     Returns:
         tuple: (success: bool, error_message: str or None)
     """
-    # Debug: Print OTP to console (remove in production)
-    print(f"[DEBUG] OTP for {to_email}: {otp}")
-    
     subject = "NextHire AI Password Reset OTP"
     
     # HTML email body

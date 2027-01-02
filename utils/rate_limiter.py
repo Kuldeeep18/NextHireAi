@@ -486,7 +486,7 @@ class SlidingWindowRateLimiter:
             self._schema_initialized = False
 
 
-def init_rate_limiter(app) -> SlidingWindowRateLimiter:
+def init_rate_limiter(app, *, register_after_request: bool = True) -> SlidingWindowRateLimiter:
     """Validate configuration and attach the SQLite rate limiter to the Flask app."""
     # Validate boolean and proxy config eagerly so misconfiguration fails fast.
     enabled = parse_bool_env(app.config.get('RATE_LIMIT_ENABLED', True), default=True)
@@ -512,13 +512,15 @@ def init_rate_limiter(app) -> SlidingWindowRateLimiter:
     limiter = SlidingWindowRateLimiter(storage_path=storage_path)
     app.extensions['rate_limiter'] = limiter
 
-    @app.after_request
-    def _attach_rate_limit_headers(response):
-        headers = getattr(g, '_rate_limit_headers', None)
-        if headers:
-            for header_name, header_value in headers.items():
-                response.headers.setdefault(header_name, str(header_value))
-        return response
+    if register_after_request and not app.extensions.get('_rate_limiter_hook_registered'):
+        @app.after_request
+        def _attach_rate_limit_headers(response):
+            headers = getattr(g, '_rate_limit_headers', None)
+            if headers:
+                for header_name, header_value in headers.items():
+                    response.headers.setdefault(header_name, str(header_value))
+            return response
+        app.extensions['_rate_limiter_hook_registered'] = True
 
     return limiter
 
@@ -548,7 +550,7 @@ def _get_rule(config_key: str) -> RateLimitRule:
 def _get_limiter_from_app() -> SlidingWindowRateLimiter:
     limiter = current_app.extensions.get('rate_limiter')
     if limiter is None:
-        limiter = init_rate_limiter(current_app)
+        limiter = init_rate_limiter(current_app, register_after_request=False)
     return limiter
 
 
@@ -648,7 +650,13 @@ def rate_limit(
                 return response
 
             g._rate_limit_headers = headers
-            return view_func(*args, **kwargs)
+            res = view_func(*args, **kwargs)
+            if not current_app.extensions.get('_rate_limiter_hook_registered'):
+                response = current_app.make_response(res)
+                for header_name, header_value in headers.items():
+                    response.headers.setdefault(header_name, str(header_value))
+                return response
+            return res
 
         return wrapped
 

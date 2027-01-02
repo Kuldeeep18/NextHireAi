@@ -4,7 +4,7 @@ AI-powered interview preparation toolkit and live interview agent.
 """
 
 import os
-from flask import Blueprint, request, jsonify, render_template
+from flask import Blueprint, request, jsonify, render_template, session
 from routes.auth_routes import require_auth
 from services.openrouter_cv_service import OpenRouterCVService
 from services.interview_agent_service import InterviewAgentService
@@ -93,6 +93,7 @@ def start_live_interview():
     try:
         data = request.get_json() or {}
         result = interview_agent.start_session(
+            user_id=session['user_id'],
             role=(data.get('role') or '').strip(),
             level=(data.get('level') or 'Mid-Level').strip(),
             job_description=(data.get('job_description') or '').strip(),
@@ -112,10 +113,10 @@ def submit_live_answer():
     """Submit an interview answer and fetch next/follow-up question."""
     try:
         data = request.get_json() or {}
-        session_id = (data.get('session_id') or '').strip()
+        session_id = data.get('session_id')
         answer = (data.get('answer') or '').strip()
-        result = interview_agent.submit_answer(session_id=session_id, answer=answer)
-        status = 200 if result.get('success') else 400
+        result = interview_agent.submit_answer(session_id=session_id, user_id=session['user_id'], answer=answer)
+        status = 200 if result.get('success') else result.get('status', 400)
         return jsonify(result), status
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -128,10 +129,10 @@ def interact_live_interviewer():
     """Allow candidate to ask interviewer and get conversational response."""
     try:
         data = request.get_json() or {}
-        session_id = (data.get('session_id') or '').strip()
+        session_id = data.get('session_id')
         message = (data.get('message') or '').strip()
-        result = interview_agent.interact(session_id=session_id, message=message)
-        status = 200 if result.get('success') else 400
+        result = interview_agent.interact(session_id=session_id, user_id=session['user_id'], message=message)
+        status = 200 if result.get('success') else result.get('status', 400)
         return jsonify(result), status
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -144,9 +145,9 @@ def finish_live_interview():
     """Finish interview and produce full report/transcript."""
     try:
         data = request.get_json() or {}
-        session_id = (data.get('session_id') or '').strip()
-        result = interview_agent.finish_session(session_id=session_id)
-        status = 200 if result.get('success') else 400
+        session_id = data.get('session_id')
+        result = interview_agent.finish_session(session_id=session_id, user_id=session['user_id'])
+        status = 200 if result.get('success') else result.get('status', 400)
         return jsonify(result), status
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
