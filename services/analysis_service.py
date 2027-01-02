@@ -74,11 +74,24 @@ class AnalysisService:
                 'error': str(e)
             }
     
+    @staticmethod
+    def _load_json_list(value):
+        """Safely load a JSON list, defaulting to an empty list."""
+        if not value:
+            return []
+
+        try:
+            data = json.loads(value)
+        except (TypeError, json.JSONDecodeError):
+            return []
+
+        return data if isinstance(data, list) else []
+
     def _get_cv_data(self, cv_upload_id):
-        """Retrieve parsed CV data"""
+        """Retrieve parsed CV data."""
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+
         cursor.execute('''
             SELECT pcd.*, cu.original_filename
             FROM parsed_cv_data pcd
@@ -87,25 +100,25 @@ class AnalysisService:
             ORDER BY pcd.parsed_at DESC
             LIMIT 1
         ''', (cv_upload_id,))
-        
+
         result = cursor.fetchone()
         conn.close()
-        
+
         if result:
             return {
                 'id': result['id'],
                 'cv_upload_id': result['cv_upload_id'],
                 'filename': result['original_filename'],
-                'raw_text': result['raw_text'],
-                'extracted_skills': json.loads(result['extracted_skills']),
+                'raw_text': result['raw_text'] or '',
+                'extracted_skills': self._load_json_list(result['extracted_skills']),
                 'experience_years': result['experience_years'],
                 'education_level': result['education_level'],
-                'certifications': json.loads(result['certifications']),
-                'projects': json.loads(result['projects']),
-                'tools_technologies': json.loads(result['tools_technologies'])
+                'certifications': self._load_json_list(result['certifications']),
+                'projects': self._load_json_list(result['projects']),
+                'tools_technologies': self._load_json_list(result['tools_technologies'])
             }
+
         return None
-    
     def _get_job_role_data(self, job_role_id):
         """Retrieve job role data with required skills"""
         conn = get_db_connection()
