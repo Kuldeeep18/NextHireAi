@@ -5,6 +5,7 @@ Fetches real-time job market data from Adzuna API with smart fallback
 
 import os
 import time
+import threading
 import requests
 import random
 from datetime import datetime
@@ -18,22 +19,31 @@ class JobMarketService:
     """Service for fetching live job market data"""
 
     ADZUNA_BASE_URL = "https://api.adzuna.com/v1/api/jobs"
+    _cache = {}
+    _cache_lock = threading.Lock()
 
     def __init__(self):
         self.adzuna_app_id = os.environ.get('ADZUNA_APP_ID', '')
         self.adzuna_app_key = os.environ.get('ADZUNA_APP_KEY', '')
-        self._cache = {}
         self._cache_ttl = 3600  # 1 hour
 
+    @classmethod
+    def clear_cache(cls):
+        with cls._cache_lock:
+            cls._cache.clear()
+
     def _get_cache(self, key):
-        if key in self._cache:
-            entry = self._cache[key]
-            if time.time() - entry['timestamp'] < self._cache_ttl:
-                return entry['data']
+        with self._cache_lock:
+            entry = self._cache.get(key)
+            if entry is not None:
+                if time.time() - entry['timestamp'] < self._cache_ttl:
+                    return entry['data']
+                self._cache.pop(key, None)
         return None
 
     def _set_cache(self, key, data):
-        self._cache[key] = {'data': data, 'timestamp': time.time()}
+        with self._cache_lock:
+            self._cache[key] = {'data': data, 'timestamp': time.time()}
 
     def get_live_market_data(self, role, country='in'):
         """Get live market data for a role. Uses Adzuna API if configured, otherwise smart fallback."""
@@ -426,11 +436,10 @@ class JobMarketService:
             role_data = market_intel['Software Engineer']
 
         now = datetime.now()
-        # Time-based variance for realistic "live" feel
+        # Time-based variance for realistic "live" feel (local RNG avoids mutating global state)
         day_seed = now.year * 1000 + now.timetuple().tm_yday
-        random.seed(day_seed)
-        variance = 1 + random.uniform(-0.05, 0.05)
-        random.seed()  # Reset to true random
+        day_rng = random.Random(day_seed)
+        variance = 1 + day_rng.uniform(-0.05, 0.05)
 
         base_inr = role_data['base_inr']
         max_inr = role_data['max_inr']
@@ -450,10 +459,9 @@ class JobMarketService:
 
         job_count = int(role_data['jobs'] * seasonal_factor * variance)
 
-        # Generate openings per company with some randomness
-        random.seed(day_seed + hash(role))
-        company_openings = [random.randint(8, 65) for _ in role_data['companies']]
-        random.seed()
+        # Generate openings per company with a local deterministic RNG
+        role_rng = random.Random(day_seed + hash(role))
+        company_openings = [role_rng.randint(8, 65) for _ in role_data['companies']]
 
         return {
             'source': 'market_intelligence',
@@ -528,6 +536,12 @@ class JobMarketService:
         )
 
         if not rapidapi_key and not rapidapi_key_backup:
+            fallback_data = self._fetch_active_jobs_from_adzuna(
+                title=title, location=location, offset=offset, limit=limit
+            )
+            if fallback_data:
+                self._set_cache(cache_key, fallback_data)
+                return fallback_data
             return {
                 'source': 'rapidapi_active_jobs',
                 'query': {'title': title, 'location': location, 'offset': offset, 'limit': limit},
@@ -576,34 +590,27 @@ class JobMarketService:
                 break
             except requests.exceptions.HTTPError as e:
                 last_error = str(e)
-                if response.status_code in (401, 403):
+                status = getattr(e.response, 'status_code', None)
+                if status in (401, 403, 429) or (status is not None and status >= 500):
                     continue
-                return {
-                    'source': 'rapidapi_active_jobs',
-                    'query': {'title': title, 'location': location, 'offset': offset, 'limit': limit},
-                    'total_results': 0,
-                    'jobs': [],
-                    'error': f'RapidAPI request failed: {str(e)}'
-                }
+                break
             except Exception as e:
-                return {
-                    'source': 'rapidapi_active_jobs',
-                    'query': {'title': title, 'location': location, 'offset': offset, 'limit': limit},
-                    'total_results': 0,
-                    'jobs': [],
-                    'error': f'RapidAPI request failed: {str(e)}'
-                }
+                last_error = str(e)
+                break
 
         if payload is None:
-            fallback_data = self._fetch_active_jobs_from_adzuna(title=title, location=location, offset=offset, limit=limit)
+            fallback_data = self._fetch_active_jobs_from_adzuna(
+                title=title, location=location, offset=offset, limit=limit
+            )
             if fallback_data:
+                self._set_cache(cache_key, fallback_data)
                 return fallback_data
             return {
                 'source': 'rapidapi_active_jobs',
                 'query': {'title': title, 'location': location, 'offset': offset, 'limit': limit},
                 'total_results': 0,
                 'jobs': [],
-                'error': f'RapidAPI authorization failed. Please verify RAPIDAPI_KEY. Last error: {last_error}'
+                'error': f'RapidAPI request failed: {last_error}'
             }
 
         raw_items = []
