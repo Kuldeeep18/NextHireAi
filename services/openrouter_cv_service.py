@@ -5,6 +5,7 @@ replacing traditional regex/library-based parsing with intelligent extraction.
 """
 
 import json
+import math
 import os
 import re
 import time
@@ -146,9 +147,11 @@ class OpenRouterCVService:
                 timeout=120
             )
             if response.status_code == 429:
-                wait_time = 2 ** (attempt + 1)
-                print(f"Rate limited for model {model}, retrying in {wait_time}s (attempt {attempt + 1}/{max_retries})")
-                time.sleep(wait_time)
+                last_error = f"OpenRouter rate limited (429) for model {model}"
+                if attempt < max_retries - 1:
+                    wait_time = 2 ** (attempt + 1)
+                    print(f"Rate limited for model {model}, retrying in {wait_time}s (attempt {attempt + 1}/{max_retries})")
+                    time.sleep(wait_time)
                 continue
 
             if not response.ok:
@@ -177,12 +180,19 @@ class OpenRouterCVService:
         # Preserve order while deduplicating.
         return list(dict.fromkeys(candidates))
 
-    def _request_with_gemini(self, prompt):
+    def _request_with_gemini(self, prompt, max_tokens=4000):
         """Execute Gemini fallback request and return plain text response."""
         if not self.gemini_api_key:
             raise Exception('Gemini API key not configured for fallback')
 
         gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent?key={self.gemini_api_key}"
+        generation_config = {
+            'temperature': 0.1,
+            'responseMimeType': 'application/json'
+        }
+        if isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens > 0:
+            generation_config['maxOutputTokens'] = max_tokens
+
         payload = {
             'contents': [
                 {
@@ -191,10 +201,7 @@ class OpenRouterCVService:
                     ]
                 }
             ],
-            'generationConfig': {
-                'temperature': 0.1,
-                'responseMimeType': 'application/json'
-            }
+            'generationConfig': generation_config
         }
 
         response = requests.post(gemini_url, json=payload, timeout=120)
@@ -259,7 +266,7 @@ class OpenRouterCVService:
         if self.gemini_api_key:
             try:
                 print(f"Trying Gemini fallback model={self.gemini_model}")
-                return self._request_with_gemini(prompt)
+                return self._request_with_gemini(prompt, max_tokens=max_tokens)
             except Exception as gemini_error:
                 errors.append(f"gemini-fallback:{str(gemini_error)}")
 
@@ -311,6 +318,139 @@ class OpenRouterCVService:
         print(f"⚠ Failed to parse OpenRouter JSON response: {cleaned_text[:500]}")
         return None
 
+    _EDUCATION_LEVELS = {
+        'phd': 'PhD',
+        'masters': 'Masters',
+        'bachelors': 'Bachelors',
+        'diploma': 'Diploma',
+        'high school': 'High School',
+        'not specified': 'Not Specified',
+    }
+
+    @staticmethod
+    def _coerce_bounded_float(value, default, min_val=None, max_val=None):
+        """Safely convert a value to a finite bounded float, rejecting booleans."""
+        if isinstance(value, bool) or value is None:
+            return default
+        try:
+            num = float(str(value).strip()) if isinstance(value, str) else float(value)
+        except (TypeError, ValueError):
+            return default
+        if not math.isfinite(num):
+            return default
+        if min_val is not None:
+            num = max(min_val, num)
+        if max_val is not None:
+            num = min(max_val, num)
+        return num
+
+    @classmethod
+    def _coerce_bounded_int(cls, value, default, min_val=None, max_val=None):
+        """Safely convert a value to a bounded int, rejecting booleans."""
+        num = cls._coerce_bounded_float(value, None, min_val=min_val, max_val=max_val)
+        if num is None:
+            return default
+        result = int(round(num))
+        if min_val is not None:
+            result = max(int(min_val), result)
+        if max_val is not None:
+            result = min(int(max_val), result)
+        return result
+
+    @staticmethod
+    def _normalize_string_list(value, limit=None):
+        """Convert an untrusted LLM list field into a clean list of non-empty strings."""
+        if not isinstance(value, list):
+            return []
+        items = []
+        for entry in value:
+            if isinstance(entry, bool) or entry is None:
+                continue
+            if isinstance(entry, (str, int, float)):
+                cleaned = str(entry).strip()
+                if cleaned:
+                    items.append(cleaned)
+            if limit is not None and len(items) >= limit:
+                break
+        return items
+
+    @classmethod
+    def _normalize_extracted_skills(cls, raw_skills):
+        """Normalize LLM extracted_skills entries into consistent dicts."""
+        if not isinstance(raw_skills, list):
+            return []
+
+        normalized = []
+        for item in raw_skills:
+            if isinstance(item, str):
+                skill_name = item.strip()
+                if not skill_name:
+                    continue
+                normalized.append({
+                    "skill_name": skill_name,
+                    "category": "Technical Skills",
+                    "subcategory": "Technical",
+                    "confidence_score": 0.7,
+                    "match_count": 1,
+                    "weight": 0.7,
+                })
+                continue
+
+            if not isinstance(item, dict):
+                continue
+
+            raw_name = item.get("skill_name")
+            if raw_name is None:
+                raw_name = item.get("name")
+            if not isinstance(raw_name, str):
+                continue
+            skill_name = raw_name.strip()
+            if not skill_name:
+                continue
+
+            category = item.get("category")
+            if not isinstance(category, str) or not category.strip():
+                category = "Technical Skills"
+            else:
+                category = category.strip()
+
+            subcategory = item.get("subcategory")
+            if not isinstance(subcategory, str) or not subcategory.strip():
+                subcategory = "Technical"
+            else:
+                subcategory = subcategory.strip()
+
+            confidence = cls._coerce_bounded_float(
+                item.get("confidence_score"), default=0.7, min_val=0.0, max_val=1.0
+            )
+            match_count = cls._coerce_bounded_int(
+                item.get("match_count"), default=1, min_val=1
+            )
+            weight = cls._coerce_bounded_float(
+                item.get("weight"), default=0.7, min_val=0.5, max_val=1.0
+            )
+
+            normalized.append({
+                "skill_name": skill_name,
+                "category": category,
+                "subcategory": subcategory,
+                "confidence_score": round(confidence, 2),
+                "match_count": match_count,
+                "weight": round(weight, 2),
+            })
+
+        return normalized
+
+    @classmethod
+    def _normalize_education_level(cls, value):
+        """Normalize education_level against canonical values."""
+        if not isinstance(value, str):
+            return "Not Specified"
+        cleaned = value.strip()
+        if not cleaned:
+            return "Not Specified"
+        return cls._EDUCATION_LEVELS.get(cleaned.lower(), "Not Specified")
+
     def parse_cv_with_ai(self, raw_text):
         """
         Use AI to extract all structured data from CV text.
@@ -359,17 +499,27 @@ Rules:
             response_text = self._call_openrouter(prompt)
             parsed = self._parse_json_response(response_text)
 
-            if parsed and "extracted_skills" in parsed:
+            if isinstance(parsed, dict) and "extracted_skills" in parsed:
+                extracted_skills = self._normalize_extracted_skills(parsed.get("extracted_skills"))
+                exp_val = self._coerce_bounded_float(
+                    parsed.get("experience_years"), default=0.0, min_val=0.0
+                )
+                experience_years = int(exp_val) if exp_val.is_integer() else round(exp_val, 2)
+                education_level = self._normalize_education_level(parsed.get("education_level"))
+                certifications = self._normalize_string_list(parsed.get("certifications"))
+                projects = self._normalize_string_list(parsed.get("projects"), limit=10)
+                tools_technologies = self._normalize_string_list(parsed.get("tools_technologies"))
+
                 print("✓ OpenRouter AI CV parsing completed successfully")
                 return {
                     "success": True,
-                    "extracted_skills": parsed.get("extracted_skills", []),
-                    "experience_years": parsed.get("experience_years", 0),
-                    "education_level": parsed.get("education_level", "Not Specified"),
-                    "certifications": parsed.get("certifications", []),
-                    "projects": parsed.get("projects", [])[:10],
-                    "tools_technologies": parsed.get("tools_technologies", []),
-                    "skill_count": len(parsed.get("extracted_skills", [])),
+                    "extracted_skills": extracted_skills,
+                    "experience_years": experience_years,
+                    "education_level": education_level,
+                    "certifications": certifications,
+                    "projects": projects,
+                    "tools_technologies": tools_technologies,
+                    "skill_count": len(extracted_skills),
                     "text_length": len(raw_text)
                 }
             else:

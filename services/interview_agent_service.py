@@ -4,6 +4,7 @@ Provides live interview session orchestration with dynamic follow-ups and scorin
 """
 
 import json
+import math
 import uuid
 from contextlib import closing, contextmanager
 from datetime import datetime
@@ -490,8 +491,110 @@ Return ONLY valid JSON with this exact structure:
             'competency': 'General'
         }
 
+    _HIRING_RECOMMENDATIONS = {
+        'strong hire': 'Strong Hire',
+        'hire': 'Hire',
+        'hold': 'Hold',
+        'no hire': 'No Hire',
+    }
+
+    @staticmethod
+    def _coerce_bounded_int(value, default, min_val=0, max_val=100):
+        """Safely convert an untrusted value to a bounded int, rejecting booleans."""
+        if isinstance(value, bool) or value is None:
+            return default
+        try:
+            num = float(str(value).strip()) if isinstance(value, str) else float(value)
+        except (TypeError, ValueError):
+            return default
+        if not math.isfinite(num):
+            return default
+        return int(max(min_val, min(max_val, round(num))))
+
+    @staticmethod
+    def _normalize_string_list(value, default):
+        """Normalize an untrusted list field into non-empty strings, falling back when empty."""
+        if not isinstance(value, list):
+            return list(default)
+        items = [item.strip() for item in value if isinstance(item, str) and item.strip()]
+        return items if items else list(default)
+
+    @classmethod
+    def _normalize_report(cls, parsed, fallback_report):
+        """Validate and normalize an LLM-generated interview report dict."""
+        overall_score = cls._coerce_bounded_int(
+            parsed.get('overall_score'),
+            default=fallback_report['overall_score'],
+            min_val=0,
+            max_val=100,
+        )
+
+        raw_rec = parsed.get('hiring_recommendation')
+        if isinstance(raw_rec, str) and raw_rec.strip().lower() in cls._HIRING_RECOMMENDATIONS:
+            recommendation = cls._HIRING_RECOMMENDATIONS[raw_rec.strip().lower()]
+        else:
+            recommendation = 'Hold' if overall_score < 70 else 'Hire'
+
+        raw_summary = parsed.get('summary')
+        summary = (
+            raw_summary.strip()
+            if isinstance(raw_summary, str) and raw_summary.strip()
+            else fallback_report['summary']
+        )
+
+        raw_categories = parsed.get('category_scores')
+        category_scores = {}
+        for key, fallback_score in fallback_report['category_scores'].items():
+            raw_cat = raw_categories.get(key) if isinstance(raw_categories, dict) else None
+            category_scores[key] = cls._coerce_bounded_int(
+                raw_cat,
+                default=fallback_score,
+                min_val=0,
+                max_val=100,
+            )
+
+        return {
+            'overall_score': overall_score,
+            'hiring_recommendation': recommendation,
+            'summary': summary,
+            'category_scores': category_scores,
+            'key_strengths': cls._normalize_string_list(
+                parsed.get('key_strengths'), fallback_report['key_strengths']
+            ),
+            'improvement_areas': cls._normalize_string_list(
+                parsed.get('improvement_areas'), fallback_report['improvement_areas']
+            ),
+            'next_steps': cls._normalize_string_list(
+                parsed.get('next_steps'), fallback_report['next_steps']
+            ),
+        }
+
     def _generate_report(self, session_data):
         transcript = self._build_transcript(session_data)
+        turns = session_data.get('turns') if isinstance(session_data.get('turns'), list) else []
+        scores = []
+        for turn in turns:
+            if not isinstance(turn, dict):
+                continue
+            evaluation = turn.get('evaluation')
+            raw_score = evaluation.get('score') if isinstance(evaluation, dict) else 0
+            scores.append(self._coerce_bounded_int(raw_score, default=0, min_val=0, max_val=10))
+        avg = int(round((sum(scores) / max(1, len(scores))) * 10))
+        fallback_report = {
+            'overall_score': avg,
+            'hiring_recommendation': 'Hold' if avg < 70 else 'Hire',
+            'summary': 'Interview completed. Candidate showed partial competency across evaluated areas.',
+            'category_scores': {
+                'technical': avg,
+                'problem_solving': max(0, avg - 5),
+                'communication': min(100, avg + 3),
+                'experience': max(0, avg - 2)
+            },
+            'key_strengths': ['Completed interview flow', 'Provided responses to core questions'],
+            'improvement_areas': ['Add deeper examples', 'Improve answer structure'],
+            'next_steps': ['Practice STAR format', 'Do a focused mock on weak areas']
+        }
+
         prompt = f"""You are an interview report generator.
 
 Role: {session_data['role']}
@@ -520,27 +623,11 @@ Return ONLY valid JSON with this exact structure:
             raw = self.ai._call_openrouter(prompt, max_tokens=1700)
             parsed = self.ai._parse_json_response(raw)
             if isinstance(parsed, dict):
-                parsed['overall_score'] = int(max(0, min(100, int(parsed.get('overall_score', 0)))))
-                return parsed
+                return self._normalize_report(parsed, fallback_report)
         except Exception:
             pass
 
-        scores = [int(t.get('evaluation', {}).get('score', 0)) for t in session_data.get('turns', [])]
-        avg = int(round((sum(scores) / max(1, len(scores))) * 10))
-        return {
-            'overall_score': avg,
-            'hiring_recommendation': 'Hold' if avg < 70 else 'Hire',
-            'summary': 'Interview completed. Candidate showed partial competency across evaluated areas.',
-            'category_scores': {
-                'technical': avg,
-                'problem_solving': max(0, avg - 5),
-                'communication': min(100, avg + 3),
-                'experience': max(0, avg - 2)
-            },
-            'key_strengths': ['Completed interview flow', 'Provided responses to core questions'],
-            'improvement_areas': ['Add deeper examples', 'Improve answer structure'],
-            'next_steps': ['Practice STAR format', 'Do a focused mock on weak areas']
-        }
+        return fallback_report
 
     def _build_transcript(self, session_data):
         lines = []
