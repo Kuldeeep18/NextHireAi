@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from requests.exceptions import Timeout
 
 from flask import Blueprint, Flask
 
@@ -42,6 +43,7 @@ def _create_test_app(db_path: Path) -> Flask:
     app.config["GOOGLE_CLIENT_ID"] = "test-client-id"
     app.config["GOOGLE_CLIENT_SECRET"] = "test-client-secret"
     app.config["GOOGLE_REDIRECT_URI"] = "http://localhost/auth/google/callback"
+    app.config["OAUTH_REQUEST_TIMEOUT"] = 10
 
     dashboard_bp = Blueprint("dashboard", __name__)
 
@@ -180,6 +182,58 @@ class GoogleOAuthStateTests(unittest.TestCase):
             self.assertIn("/auth/login", replay_resp.headers["Location"])
             self.assertEqual(mock_post.call_count, 1)
             self.assertEqual(mock_get.call_count, 1)
+    
+    @staticmethod
+    def _simulate_stalled_http_request(*args, timeout=None, **kwargs):
+        if timeout is None or timeout <= 0:
+            raise AssertionError("Unbounded HTTP request would block the worker")
+
+        raise Timeout("External service timed out")
+
+    def test_stalled_token_exchange_does_not_block_login(self):
+        self.app.config["OAUTH_REQUEST_TIMEOUT"] = 7
+
+        with self.client.session_transaction() as sess:
+            sess["oauth_state"] = "valid-state"
+
+        with patch(
+            "routes.auth_routes.requests.post",
+            side_effect=self._simulate_stalled_http_request,
+        ) as mock_post, patch(
+            "routes.auth_routes.requests.get"
+        ) as mock_get:
+            resp = self.client.get(
+                "/auth/google/callback?state=valid-state&code=auth-code"
+            )
+
+        mock_post.assert_called_once()
+        self.assertEqual(mock_post.call_args.kwargs.get("timeout"), 7)
+        mock_get.assert_not_called()
+        self._assert_rejected_login(resp)
+
+    def test_stalled_userinfo_request_does_not_block_login(self):
+        self.app.config["OAUTH_REQUEST_TIMEOUT"] = 7
+        token_resp, _ = _mock_google_responses()
+
+        with self.client.session_transaction() as sess:
+            sess["oauth_state"] = "valid-state"
+
+        with patch(
+            "routes.auth_routes.requests.post",
+            return_value=token_resp,
+        ) as mock_post, patch(
+            "routes.auth_routes.requests.get",
+            side_effect=self._simulate_stalled_http_request,
+        ) as mock_get:
+            resp = self.client.get(
+                "/auth/google/callback?state=valid-state&code=auth-code"
+            )
+
+        mock_post.assert_called_once()
+        mock_get.assert_called_once()
+        self.assertEqual(mock_post.call_args.kwargs.get("timeout"), 7)
+        self.assertEqual(mock_get.call_args.kwargs.get("timeout"), 7)
+        self._assert_rejected_login(resp)
 
 
 if __name__ == "__main__":

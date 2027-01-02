@@ -423,7 +423,9 @@ def google_callback():
         google_client_secret = current_app.config.get('GOOGLE_CLIENT_SECRET')
         # Reuse the exact redirect URI from login to avoid mismatch errors.
         redirect_uri = session.pop('oauth_redirect_uri', None) or resolve_google_redirect_uri()
-        
+
+        timeout_oauth = current_app.config.get('OAUTH_REQUEST_TIMEOUT')
+
         token_url = 'https://oauth2.googleapis.com/token'
         token_data = {
             'code': code,
@@ -434,7 +436,7 @@ def google_callback():
         }
         
         import requests
-        token_response = requests.post(token_url, data=token_data)
+        token_response = requests.post(token_url, data=token_data, timeout=timeout_oauth)
         
         if token_response.status_code != 200:
             current_app.logger.error("Google OAuth token exchange failed")
@@ -452,7 +454,7 @@ def google_callback():
         # Get user info from Google's userinfo endpoint (more reliable than ID token verification)
         userinfo_url = 'https://www.googleapis.com/oauth2/v2/userinfo'
         headers = {'Authorization': f'Bearer {access_token}'}
-        userinfo_response = requests.get(userinfo_url, headers=headers)
+        userinfo_response = requests.get(userinfo_url, headers=headers, timeout=timeout_oauth)
         
         if userinfo_response.status_code != 200:
             flash('Failed to get user information from Google', 'error')
