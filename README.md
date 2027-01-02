@@ -204,6 +204,23 @@ Optional failover:
 - `EMAIL_ADDRESS`
 - `EMAIL_APP_PASSWORD`
 
+### Rate limiting (optional, enabled by default)
+
+NextHire AI includes a zero-dependency SQLite-backed sliding-window rate limiter (`utils/rate_limiter.py`, WAL mode + `BEGIN IMMEDIATE`) protecting authentication, OTP, CV upload/reparse/AI generation, and `/interview-prep/*` LLM & audio transcription endpoints. Exceeding a threshold returns HTTP `429` JSON with a `Retry-After` header and does **not** record a new timestamp. Raw emails, usernames, user IDs, and client IPs are HMAC-SHA256 hashed before storage.
+
+- `RATE_LIMIT_ENABLED` (default: `true`)
+- `RATE_LIMIT_STORAGE_PATH` (default: `instance/rate_limits.sqlite3`; supports `:memory:` for tests)
+- `RATE_LIMIT_TRUST_PROXY_COUNT` (default: `0` — ignores `X-Forwarded-For` when `0` and `RATE_LIMIT_TRUSTED_PROXIES` is empty)
+- `RATE_LIMIT_TRUSTED_PROXIES` (default: empty — comma-separated proxy IPs or CIDRs, e.g. `127.0.0.1,10.0.0.0/8`)
+- Per-endpoint limits (`<count>/<amount><s|m|h|d>`, see `.env.example` for all defaults):
+  - Auth & OTP: `RATE_LIMIT_AUTH_LOGIN_IP`, `RATE_LIMIT_AUTH_LOGIN_ACCOUNT`, `RATE_LIMIT_AUTH_REGISTER_IP`, `RATE_LIMIT_AUTH_FORGOT_PASSWORD_IP`, `RATE_LIMIT_AUTH_FORGOT_PASSWORD_EMAIL`, `RATE_LIMIT_AUTH_VERIFY_OTP_IP`, `RATE_LIMIT_AUTH_VERIFY_OTP_EMAIL`, `RATE_LIMIT_AUTH_RESEND_OTP_IP`, `RATE_LIMIT_AUTH_RESEND_OTP_EMAIL`
+  - CV: `RATE_LIMIT_CV_UPLOAD_USER`, `RATE_LIMIT_CV_REPARSE_USER`, `RATE_LIMIT_CV_AI_GENERATE_USER` (protects `/cv/ai-generate`)
+  - Interview prep AI & audio: `RATE_LIMIT_INTERVIEW_GENERATE_USER`, `RATE_LIMIT_INTERVIEW_LIVE_START_USER`, `RATE_LIMIT_INTERVIEW_LIVE_ANSWER_USER`, `RATE_LIMIT_INTERVIEW_LIVE_INTERACT_USER`, `RATE_LIMIT_INTERVIEW_LIVE_FINISH_USER`, `RATE_LIMIT_INTERVIEW_TRANSCRIBE_USER`
+
+> **ProxyFix note:** `app.py` does not enable Werkzeug's `ProxyFix` by default. If you add `ProxyFix(app.wsgi_app, x_for=N)`, keep `RATE_LIMIT_TRUST_PROXY_COUNT=0` and `RATE_LIMIT_TRUSTED_PROXIES` empty so proxy hops are not double-counted.
+
+> **Deployment note:** The SQLite store works across threads and multiple Gunicorn workers on a single host. For multi-host or serverless deployments with ephemeral filesystems, replace the backend with a shared store (e.g., Redis).
+
 ## Registered Blueprints and Main Routes
 
 Base route prefixes registered in the app:

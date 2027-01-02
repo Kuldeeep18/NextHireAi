@@ -8,6 +8,7 @@ from flask import Blueprint, request, jsonify, render_template, session
 from routes.auth_routes import require_auth
 from services.openrouter_cv_service import OpenRouterCVService
 from services.interview_agent_service import InterviewAgentService
+from utils.rate_limiter import rate_limit
 
 interview_prep_bp = Blueprint('interview_prep', __name__)
 interview_agent = InterviewAgentService(deepgram_api_key=os.getenv('DEEPGRAM_API_KEY', ''))
@@ -22,6 +23,7 @@ def index():
 
 @interview_prep_bp.route('/generate', methods=['POST'])
 @require_auth
+@rate_limit('interview_generate', user_config_key='RATE_LIMIT_INTERVIEW_GENERATE_USER', methods=('POST',))
 def generate_interview_prep():
     """Generate role-based interview prep kit with AI."""
     try:
@@ -85,6 +87,7 @@ Requirements:
 
 @interview_prep_bp.route('/live/start', methods=['POST'])
 @require_auth
+@rate_limit('interview_live_start', user_config_key='RATE_LIMIT_INTERVIEW_LIVE_START_USER', methods=('POST',))
 def start_live_interview():
     """Start live interview session."""
     try:
@@ -105,6 +108,7 @@ def start_live_interview():
 
 @interview_prep_bp.route('/live/answer', methods=['POST'])
 @require_auth
+@rate_limit('interview_live_answer', user_config_key='RATE_LIMIT_INTERVIEW_LIVE_ANSWER_USER', methods=('POST',))
 def submit_live_answer():
     """Submit an interview answer and fetch next/follow-up question."""
     try:
@@ -120,6 +124,7 @@ def submit_live_answer():
 
 @interview_prep_bp.route('/live/interact', methods=['POST'])
 @require_auth
+@rate_limit('interview_live_interact', user_config_key='RATE_LIMIT_INTERVIEW_LIVE_INTERACT_USER', methods=('POST',))
 def interact_live_interviewer():
     """Allow candidate to ask interviewer and get conversational response."""
     try:
@@ -135,6 +140,7 @@ def interact_live_interviewer():
 
 @interview_prep_bp.route('/live/finish', methods=['POST'])
 @require_auth
+@rate_limit('interview_live_finish', user_config_key='RATE_LIMIT_INTERVIEW_LIVE_FINISH_USER', methods=('POST',))
 def finish_live_interview():
     """Finish interview and produce full report/transcript."""
     try:
@@ -149,6 +155,7 @@ def finish_live_interview():
 
 @interview_prep_bp.route('/live/transcribe', methods=['POST'])
 @require_auth
+@rate_limit('interview_transcribe', user_config_key='RATE_LIMIT_INTERVIEW_TRANSCRIBE_USER', methods=('POST',))
 def transcribe_live_audio():
     """Transcribe uploaded audio with Deepgram."""
     try:

@@ -75,6 +75,7 @@ from routes.interview_prep_routes import interview_prep_bp
 
 # Import database initialization
 from data import database
+from utils.rate_limiter import DEFAULT_RATE_LIMITS, init_rate_limiter
 
 
 def create_app(test_config=None):
@@ -142,8 +143,26 @@ def create_app(test_config=None):
     app.config['GOOGLE_REDIRECT_URI_FALLBACK'] = os.environ.get('GOOGLE_REDIRECT_URI_FALLBACK', 'http://localhost:5000/auth/google/callback')
     app.config['GOOGLE_DISCOVERY_URL'] = 'https://accounts.google.com/.well-known/openid-configuration'
 
-    # Initialize session BEFORE registering blueprints
+    # Rate Limiting Configuration (sliding-window SQLite store)
+    app.config['RATE_LIMIT_ENABLED'] = os.environ.get('RATE_LIMIT_ENABLED', 'true')
+    app.config['RATE_LIMIT_STORAGE_PATH'] = os.environ.get(
+        'RATE_LIMIT_STORAGE_PATH',
+        os.path.join(app.instance_path, 'rate_limits.sqlite3'),
+    )
+    app.config['RATE_LIMIT_TRUST_PROXY_COUNT'] = os.environ.get('RATE_LIMIT_TRUST_PROXY_COUNT', '0')
+    app.config['RATE_LIMIT_TRUSTED_PROXIES'] = os.environ.get('RATE_LIMIT_TRUSTED_PROXIES', '')
+    for config_key, default_spec in DEFAULT_RATE_LIMITS.items():
+        app.config[config_key] = os.environ.get(config_key, default_spec)
+
+    # Apply non-security overrides while preserving validated SECRET_KEY/DEBUG/TESTING
+    if overrides:
+        for key, value in overrides.items():
+            if key not in {'SECRET_KEY', 'DEBUG', 'TESTING'}:
+                app.config[key] = value
+
+    # Initialize session and rate limiter BEFORE registering blueprints
     Session(app)
+    init_rate_limiter(app)
 
     # Create upload directory
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)

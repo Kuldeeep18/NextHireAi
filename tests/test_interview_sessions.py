@@ -37,6 +37,7 @@ class InterviewSessionTests(unittest.TestCase):
         # Only the blueprint, because the whole app would write to flask_session/.
         self.app = Flask(__name__)
         self.app.secret_key = 'test'
+        self.app.config['RATE_LIMIT_ENABLED'] = False
         self.app.register_blueprint(interview_prep_routes.interview_prep_bp, url_prefix='/interview-prep')
         self.anna = self.login(1)
         self.ben = self.login(2)
