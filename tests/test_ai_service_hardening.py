@@ -1,12 +1,16 @@
 """Offline regression tests for AI JSON normalization, retry sleep, and Gemini maxOutputTokens (#50)."""
 
 import json
+import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
 from flask import Flask
 
+import data.database as database
 from routes.cv_routes import cv_bp
+from services.cv_parser_service import CVParserService
 from services.interview_agent_service import InterviewAgentService
 from services.openrouter_cv_service import OpenRouterCVService
 
@@ -149,6 +153,99 @@ class TestOpenRouterHardening(unittest.TestCase):
             bad = service.parse_cv_with_ai('raw cv')
         self.assertFalse(bad['success'])
 
+    def test_experience_years_bounds_and_overflow_handling(self):
+        service = self._make_service()
+        cases = [
+            (85, 50),
+            (1e30, 50),
+            (-5, 0),
+            (10 ** 400, 0),
+            ('9' * 400, 0),
+            (float('inf'), 0),
+            (float('nan'), 0),
+            ('12.5', 12.5),
+            ('4', 4),
+        ]
+        for raw_exp, expected in cases:
+            with self.subTest(raw_exp=type(raw_exp).__name__):
+                parsed_dict = {
+                    'extracted_skills': [{'skill_name': 'Python', 'match_count': 10 ** 400}],
+                    'experience_years': raw_exp,
+                    'education_level': 'Bachelors',
+                    'certifications': [],
+                    'projects': [],
+                    'tools_technologies': [],
+                }
+                with patch.object(service, '_call_openrouter', return_value='{}'), patch.object(
+                    service, '_parse_json_response', return_value=parsed_dict
+                ):
+                    result = service.parse_cv_with_ai('Experienced engineer CV text')
+                self.assertTrue(result['success'])
+                self.assertEqual(result['experience_years'], expected)
+                self.assertEqual(result['extracted_skills'][0]['match_count'], 1)
+
+    def test_parse_cv_persists_normalized_experience_years_to_sqlite(self):
+        tmpdir = tempfile.TemporaryDirectory()
+        orig_db_path = database.DATABASE_PATH
+        try:
+            database.DATABASE_PATH = os.path.join(tmpdir.name, 'test_persist.db')
+            database.init_db()
+
+            conn = database.get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                'INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)',
+                ('persist_user', 'persist@example.com', 'hashed'),
+            )
+            user_id = cursor.lastrowid
+            cursor.execute(
+                '''
+                INSERT INTO cv_uploads (user_id, filename, original_filename, file_path, is_active)
+                VALUES (?, ?, ?, ?, 1)
+                ''',
+                (user_id, 'cv.pdf', 'cv.pdf', 'uploads/cv.pdf'),
+            )
+            cv_id = cursor.lastrowid
+            conn.commit()
+            conn.close()
+
+            parser = CVParserService()
+            parser.ai_service = self._make_service()
+            long_cv_text = 'Senior Python Engineer with extensive backend systems experience. ' * 5
+
+            for raw_exp, expected in ((1e30, 50), (10 ** 400, 0)):
+                with self.subTest(raw_exp=type(raw_exp).__name__):
+                    llm_payload = {
+                        'extracted_skills': ['Python', {'skill_name': 'SQL'}],
+                        'experience_years': raw_exp,
+                        'education_level': 'Masters',
+                        'certifications': ['AWS SAA'],
+                        'projects': ['API Platform'],
+                        'tools_technologies': ['Docker'],
+                    }
+                    with patch.object(parser, 'extract_text_from_file', return_value=long_cv_text), patch.object(
+                        parser.ai_service, '_call_openrouter', return_value='{}'
+                    ), patch.object(
+                        parser.ai_service, '_parse_json_response', return_value=llm_payload
+                    ):
+                        parse_result = parser.parse_cv('fake.pdf', cv_id)
+
+                    self.assertTrue(parse_result['success'])
+                    self.assertEqual(parse_result['experience_years'], expected)
+
+                    # Delete older parsed row after reading to confirm each write round-trips cleanly.
+                    stored = parser.get_parsed_cv_data(cv_id)
+                    self.assertIsNotNone(stored)
+                    self.assertEqual(stored['experience_years'], expected)
+                    self.assertEqual(len(stored['extracted_skills']), 2)
+                    conn = database.get_db_connection()
+                    conn.execute('DELETE FROM parsed_cv_data WHERE cv_upload_id = ?', (cv_id,))
+                    conn.commit()
+                    conn.close()
+        finally:
+            database.DATABASE_PATH = orig_db_path
+            tmpdir.cleanup()
+
 
 class TestCVAiGenerateValidation(unittest.TestCase):
     def setUp(self):
@@ -270,6 +367,11 @@ class TestInterviewReportHardening(unittest.TestCase):
         self.assertEqual(report['overall_score'], 27)
         self.assertEqual(report['hiring_recommendation'], 'Hold')
         self.assertIn('technical', report['category_scores'])
+
+    def test_coerce_bounded_int_handles_numeric_overflow(self):
+        self.assertEqual(InterviewAgentService._coerce_bounded_int(10 ** 400, default=42, min_val=0, max_val=100), 42)
+        self.assertEqual(InterviewAgentService._coerce_bounded_int(1e30, default=42, min_val=0, max_val=100), 100)
+        self.assertEqual(InterviewAgentService._coerce_bounded_int('9' * 400, default=42, min_val=0, max_val=100), 42)
 
 
 if __name__ == '__main__':

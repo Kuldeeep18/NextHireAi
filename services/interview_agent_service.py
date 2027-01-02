@@ -505,7 +505,7 @@ Return ONLY valid JSON with this exact structure:
             return default
         try:
             num = float(str(value).strip()) if isinstance(value, str) else float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return default
         if not math.isfinite(num):
             return default

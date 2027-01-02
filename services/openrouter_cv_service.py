@@ -318,6 +318,9 @@ class OpenRouterCVService:
         print(f"⚠ Failed to parse OpenRouter JSON response: {cleaned_text[:500]}")
         return None
 
+    _MAX_EXPERIENCE_YEARS = 50.0
+    _MAX_MATCH_COUNT = 10000
+
     _EDUCATION_LEVELS = {
         'phd': 'PhD',
         'masters': 'Masters',
@@ -329,12 +332,12 @@ class OpenRouterCVService:
 
     @staticmethod
     def _coerce_bounded_float(value, default, min_val=None, max_val=None):
-        """Safely convert a value to a finite bounded float, rejecting booleans."""
+        """Safely convert a value to a finite bounded float, rejecting booleans and overflows."""
         if isinstance(value, bool) or value is None:
             return default
         try:
             num = float(str(value).strip()) if isinstance(value, str) else float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return default
         if not math.isfinite(num):
             return default
@@ -424,7 +427,10 @@ class OpenRouterCVService:
                 item.get("confidence_score"), default=0.7, min_val=0.0, max_val=1.0
             )
             match_count = cls._coerce_bounded_int(
-                item.get("match_count"), default=1, min_val=1
+                item.get("match_count"),
+                default=1,
+                min_val=1,
+                max_val=cls._MAX_MATCH_COUNT,
             )
             weight = cls._coerce_bounded_float(
                 item.get("weight"), default=0.7, min_val=0.5, max_val=1.0
@@ -502,7 +508,10 @@ Rules:
             if isinstance(parsed, dict) and "extracted_skills" in parsed:
                 extracted_skills = self._normalize_extracted_skills(parsed.get("extracted_skills"))
                 exp_val = self._coerce_bounded_float(
-                    parsed.get("experience_years"), default=0.0, min_val=0.0
+                    parsed.get("experience_years"),
+                    default=0.0,
+                    min_val=0.0,
+                    max_val=self._MAX_EXPERIENCE_YEARS,
                 )
                 experience_years = int(exp_val) if exp_val.is_integer() else round(exp_val, 2)
                 education_level = self._normalize_education_level(parsed.get("education_level"))
