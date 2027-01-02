@@ -102,7 +102,33 @@ def test_extract_text_from_file_unsupported_extension_rejected(tmp_path: Path):
     with pytest.raises(Exception, match="Unsupported file format: exe"):
         service.extract_text_from_file(str(exe_path))
 
+def test_upload_cv_unexpected_error_returns_generic_500(client, monkeypatch):
+    test_client, tmp_path = client
+    secret_error = "SENSITIVE_DB_PASSWORD_OR_TRACE_DETAIL"
 
+    def boom(*args, **kwargs):
+        raise RuntimeError(secret_error)
+
+    monkeypatch.setattr(cv_routes, "get_db_connection", boom)
+
+    resp = test_client.post(
+        "/cv/upload",
+        data={"cv_file": (io.BytesIO(b"%PDF-1.4 dummy"), "resume.pdf")},
+        content_type="multipart/form-data",
+    )
+
+    assert resp.status_code == 500
+    body = resp.get_json()
+    assert body is not None
+    assert body["success"] is False
+
+    raw_body = resp.get_data(as_text=True)
+    assert secret_error not in raw_body
+    assert "RuntimeError" not in raw_body
+
+    user_upload_dir = tmp_path / "uploads" / "42"
+    leftovers = list(user_upload_dir.glob("*")) if user_upload_dir.exists() else []
+    assert leftovers == []
 class _FakeRow(dict):
     """Supports both dict-style (`row['id']`) and attribute/index access if needed."""
 
@@ -209,7 +235,7 @@ def client(monkeypatch, tmp_path):
         def main():
             return "", 200
 
-    app.register_blueprint(dashboard_bp, url_prefix="/dashboard")
+        app.register_blueprint(dashboard_bp, url_prefix="/dashboard")
     app.config["TESTING"] = True
 
     fake_conn = _FakeConn()
@@ -231,7 +257,9 @@ def test_rejects_exe_with_400(client):
     assert resp.status_code == 400
     body = resp.get_json()
     assert body["success"] is False
-    assert not (tmp_path / "uploads").exists()
+    uploads_dir = tmp_path / "uploads"
+    leftovers = list(uploads_dir.rglob("*")) if uploads_dir.exists() else []
+    assert [p for p in leftovers if p.is_file()] == []
 
 
 def test_rejects_empty_file_with_400(client):

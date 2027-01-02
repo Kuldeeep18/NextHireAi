@@ -3,7 +3,7 @@ CV upload and management routes
 Handles file uploads, parsing, and CV data management
 """
 
-from flask import Blueprint, request, jsonify, session, render_template, redirect, url_for, flash
+from flask import Blueprint, request, jsonify, session, render_template, redirect, url_for, flash,current_app
 import os
 import uuid
 from werkzeug.utils import secure_filename
@@ -11,6 +11,7 @@ from datetime import datetime
 from data.database import get_db_connection
 from services.cv_parser_service import CVParserService
 from routes.auth_routes import require_auth
+from werkzeug.exceptions import HTTPException
 
 cv_bp = Blueprint('cv', __name__)
 
@@ -56,7 +57,7 @@ def save_upload(file, file_path, max_bytes=MAX_FILE_SIZE, chunk_size=CHUNK_SIZE)
                     break  
                 total_bytes+=len(chunk)
                 if total_bytes>max_bytes:
-                    raise OverflowError(f"File exceeds maximum allowed size ")
+                    raise OverflowError("File exceeds maximum allowed size ")
                 out_file.write(chunk)
     except OverflowError:
         try:
@@ -226,11 +227,19 @@ def upload_cv():
             'redirect_url': url_for('dashboard.main')
         })
     
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("Unexpected error during CV upload")
+        try:
+            if file_path and os.path.exists(file_path):
+                os.remove(file_path)
+        except OSError:
+            pass
         return jsonify({
             'success': False,
-            'error': f'Upload failed: {str(e)}'
-        }), 400
+            'error': 'Upload failed due to an internal server error.'
+        }), 500
 
 @cv_bp.route('/list')
 @require_auth
