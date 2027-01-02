@@ -518,17 +518,65 @@ def cv_maker():
     return render_template('cv/maker.html')
 
 
+def _normalize_ai_section_response(section, result):
+    """Validate and normalize LLM JSON output for CV Maker sections."""
+    if not isinstance(result, dict):
+        return None
+
+    def _clean_string_list(value):
+        if not isinstance(value, list):
+            return []
+        cleaned = []
+        for item in value:
+            if isinstance(item, str):
+                text = item.strip()
+                if text:
+                    cleaned.append(text)
+        return cleaned
+
+    if section == 'summary':
+        summary = result.get('summary')
+        if not isinstance(summary, str) or not summary.strip():
+            return None
+        return {'summary': summary.strip()}
+
+    if section in ('experience', 'education'):
+        bullets = _clean_string_list(result.get('bullets'))
+        if not bullets:
+            return None
+        return {'bullets': bullets}
+
+    if section == 'skills':
+        skills = _clean_string_list(result.get('skills'))
+        if not skills:
+            return None
+        return {'skills': skills}
+
+    text = result.get('text')
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return {'text': text.strip()}
+
+
 @cv_bp.route('/ai-generate', methods=['POST'])
 @require_auth
 def ai_generate():
     """AI content generation for CV maker sections"""
     try:
-        data = request.get_json()
-        section = data.get('section', '')
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'success': False, 'error': 'Invalid JSON payload'}), 400
+
+        raw_section = data.get('section', '')
+        section = raw_section.strip() if isinstance(raw_section, str) else ''
         context = data.get('context', {})
 
         if not section:
             return jsonify({'success': False, 'error': 'Section is required'}), 400
+        if context is None:
+            context = {}
+        elif not isinstance(context, dict):
+            return jsonify({'success': False, 'error': 'Context must be a JSON object'}), 400
 
         from services.openrouter_cv_service import OpenRouterCVService
         service = OpenRouterCVService()
@@ -536,9 +584,10 @@ def ai_generate():
         prompt = _build_cv_section_prompt(section, context)
         response_text = service._call_openrouter(prompt, max_tokens=1500)
         result = service._parse_json_response(response_text)
+        normalized = _normalize_ai_section_response(section, result)
 
-        if result:
-            return jsonify({'success': True, 'data': result})
+        if normalized is not None:
+            return jsonify({'success': True, 'data': normalized})
 
         return jsonify({'success': False, 'error': 'AI returned an invalid response'}), 500
 
